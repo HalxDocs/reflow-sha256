@@ -334,8 +334,6 @@ func (d *Destination) WriteBatch(ctx context.Context, batch connectors.Batch, id
 	if logSchema == "" {
 		logSchema = schema
 	}
-	target := QualifiedName(merged.Database, schema, merged.Table)
-
 	// Replay check: already committed batch replays harmlessly.
 	var priorCount int
 	err := d.db.QueryRowContext(ctx, BuildReplayCheckSQL(logSchema), batchID).Scan(&priorCount)
