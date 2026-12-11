@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "reflow.fullname" . }}-worker
+  labels:
+    {{- include "reflow.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  replicas: {{ .Values.worker.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: {{ .Values.rollingUpdate.maxUnavailable }}
+      maxSurge: {{ .Values.rollingUpdate.maxSurge }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ include "reflow.name" . }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ include "reflow.name" . }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/component: worker
+    spec:
+      serviceAccountName: {{ if .Values.serviceAccount.create }}{{ .Values.serviceAccount.workerName }}{{ else }}default{{ end }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: worker
+          image: {{ include "reflow.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/reflow-worker"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secrets.existingSecret | quote }}
+                optional: true
+          env:
+            - { name: REFLOW_ENV, value: {{ .Values.config.env | quote }} }
+            - { name: REFLOW_LOG_LEVEL, value: {{ .Values.config.logLevel | quote }} }
+            - { name: REFLOW_PROJECT_ID, value: {{ .Values.config.projectId | quote }} }
+            - { name: REFLOW_TEMPORAL_HOST_PORT, value: {{ .Values.config.temporalHostPort | quote }} }
+            - { name: REFLOW_TEMPORAL_NAMESPACE, value: {{ .Values.config.temporalNamespace | quote }} }
+            - { name: REFLOW_TEMPORAL_TASK_QUEUE, value: {{ .Values.config.temporalTaskQueue | quote }} }
+            - { name: REFLOW_AUTO_MIGRATE, value: {{ .Values.config.autoMigrate | quote }} }
+            {{- if .Values.database.urlSecretRef }}
+            - name: REFLOW_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.urlSecretRef | quote }}
+                  key: {{ .Values.database.urlSecretKey | quote }}
+            {{- end }}
+          resources:
+            {{- .Values.worker.resources | toYaml | nindent 12 }}
