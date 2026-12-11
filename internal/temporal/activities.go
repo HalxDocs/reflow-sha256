@@ -459,7 +459,7 @@ func (a *Activities) ReadTransformWrite(ctx context.Context, in BatchInput) (Bat
 		batchSize = 1000
 	}
 
-	sdkactivity.RecordHeartbeat(ctx, "start", in.BatchSeq)
+	heartbeat(ctx, "start", in.BatchSeq)
 
 	ckptKey := checkpoint.CheckpointKey{JobID: in.JobID, RunID: in.RunID, PartitionID: partitionID, KeyType: keyType}
 	var cur checkpoint.Checkpoint
@@ -483,7 +483,7 @@ func (a *Activities) ReadTransformWrite(ctx context.Context, in BatchInput) (Bat
 	if err != nil {
 		return BatchResult{}, retryableErr(err, "read batch failed")
 	}
-	sdkactivity.RecordHeartbeat(ctx, "read", len(batch.Records))
+	heartbeat(ctx, "read", len(batch.Records))
 
 	if len(batch.Records) == 0 {
 		return BatchResult{Skipped: true, CheckpointPosition: cursor.Key}, nil
@@ -526,7 +526,7 @@ func (a *Activities) ReadTransformWrite(ctx context.Context, in BatchInput) (Bat
 		return BatchResult{}, retryableErr(err, "destination prepare failed")
 	}
 
-	attempt := int(sdkactivity.GetInfo(ctx).Attempt)
+	attempt := activityAttempt(ctx)
 	batchRec := runs.BatchRecord{
 		ID:          batchID,
 		RunID:       in.RunID,
@@ -546,7 +546,7 @@ func (a *Activities) ReadTransformWrite(ctx context.Context, in BatchInput) (Bat
 	})
 
 	writeResult, werr := dst.WriteBatch(ctx, batch, batchID)
-	sdkactivity.RecordHeartbeat(ctx, "write_attempted", batchID)
+	heartbeat(ctx, "write_attempted", batchID)
 
 	// Reconciliation for uncertain / failed-after-possible-commit outcomes.
 	if werr != nil {
@@ -770,4 +770,15 @@ func (a *Activities) MarkRunStatus(ctx context.Context, in MarkRunStatusInput) e
 func (a *Activities) RecordRunEvent(ctx context.Context, in RecordRunEventInput) error {
 	a.recordEvent(ctx, in.RunID, in.EventType, observability.Scrub(in.Payload))
 	return nil
+}
+
+func heartbeat(ctx context.Context, details ...any) {
+	defer func() { _ = recover() }() // no-op outside Temporal activities (tests, tools)
+	sdkactivity.RecordHeartbeat(ctx, details...)
+}
+
+func activityAttempt(ctx context.Context) (attempt int) {
+	attempt = 1
+	defer func() { _ = recover() }()
+	return int(sdkactivity.GetInfo(ctx).Attempt)
 }
