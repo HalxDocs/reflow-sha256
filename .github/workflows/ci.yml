@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (unit + contract + integration)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: reflow_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d reflow_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/reflow_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+
+      - name: gofmt check
+        run: test -z "$(gofmt -l .)" || { echo "gofmt needed:"; gofmt -l .; exit 1; }
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test -race
+        run: go test ./... -count=1 -race
+
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
+
+  lint:
+    name: golangci-lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.26", cache: true }
+      - uses: golangci/golangci-lint-action@v6
+        with: { version: latest }
+
+  build:
+    name: build + image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.26", cache: true }
+
+      - name: build binaries
+        run: |
+          CGO_ENABLED=0 go build -trimpath -o /tmp/reflow ./cmd/reflow
+          CGO_ENABLED=0 go build -trimpath -o /tmp/reflow-api ./cmd/reflow-api
+          CGO_ENABLED=0 go build -trimpath -o /tmp/reflow-worker ./cmd/reflow-worker
+
+      - name: container image build + scan
+        run: |
+          docker build -f deployments/docker/Dockerfile -t reflow:ci .
+          (command -v trivy && trivy image reflow:ci) || echo "trivy not installed; image scan recommended"
+
+  helm:
+    name: helm chart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint charts/reflow
+      - run: helm template reflow charts/reflow > /dev/null
+
+  release:
+    name: publish immutable image
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, build, lint, helm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deployments/docker/Dockerfile
+          push: true
+          tags: ghcr.io/HalxDocs/reflow:${{ github.ref_name }}
+          provenance: true
+          sbom: true
+          build-args: { VERSION: ${{ github.ref_name }} }
