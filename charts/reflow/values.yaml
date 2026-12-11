@@ -1,0 +1,72 @@
+# Helm values. Production: pin image digest, external secrets, external
+# Temporal + PostgreSQL, network policies, PDBs, resource limits.
+
+image:
+  repository: reflow
+  tag: ""            # defaults to .Chart.AppVersion; prefer immutable digest in prod
+  digest: ""         # e.g. sha256:...; when set, overrides tag
+  pullPolicy: IfNotPresent
+
+nameOverride: ""
+fullnameOverride: ""
+
+api:
+  replicas: 1
+  service:
+    type: ClusterIP
+    port: 8080
+  resources:
+    requests: { cpu: 100m, memory: 128Mi }
+    limits:   { cpu: "1", memory: 512Mi }
+
+worker:
+  replicas: 1
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits:   { cpu: "1", memory: 1Gi }
+  maxConcurrentActivities: 10
+
+serviceAccount:
+  create: true
+  apiName: reflow-api
+  workerName: reflow-worker
+  annotations: {}    # e.g. eks.amazonaws.com/role-arn for IRSA
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+probes:
+  readinessPath: /readyz
+  livenessPath: /healthz
+
+config:
+  env: production
+  logLevel: info
+  projectId: default
+  temporalHostPort: temporal-frontend.temporal.svc.cluster.local:7233
+  temporalNamespace: default
+  temporalTaskQueue: reflow
+  autoMigrate: false        # run migrations in CI/deploy, not concurrently in pods
+  apiTokenSecretRef: ""     # secret name; key REFLOW_API_TOKEN
+  secretFileRoots: ""
+
+# External secrets injected as env vars referenced by connection secret_ref
+# (env://VAR). Use existingSecret / external secrets operator; never inline.
+secrets:
+  existingSecret: ""        # name of Secret containing SOURCE_DB_DSN, SNOWFLAKE_PASSWORD, REFLOW_DATABASE_URL, ...
+  create: false             # for dev only; DON'T commit real values
+  data: {}                  # only when create=true; use external secrets in prod
+
+database:
+  urlSecretRef: ""          # secret name; key REFLOW_DATABASE_URL
+  urlSecretKey: REFLOW_DATABASE_URL
+
+networkPolicy:
+  enabled: false
+  allowTemporalNamespace: temporal
+  allowDatabaseCidr: ""
+
+rollingUpdate:
+  maxUnavailable: 0
+  maxSurge: 1
