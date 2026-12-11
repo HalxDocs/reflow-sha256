@@ -1,0 +1,32 @@
+# Optional: per-environment overlays. Kargo updates targetRevision / image
+# digests per stage in a real deployment; keep secrets per environment.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: reflow-stages
+  namespace: argocd
+spec:
+  generators:
+    - list:
+        elements:
+          - { env: dev,     namespace: reflow-dev,     digest: "" }
+          - { env: staging, namespace: reflow-staging, digest: "" }
+          - { env: prod,    namespace: reflow,         digest: "" }
+  template:
+    metadata:
+      name: reflow-{{env}}
+    spec:
+      project: default
+      source:
+        repoURL: https://github.com/HalxDocs/reflow
+        targetRevision: main
+        path: charts/reflow
+        helm:
+          valueFiles: [values.yaml]
+          valuesObject:
+            image: { digest: "{{digest}}" }
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{namespace}}"
+      syncPolicy:
+        syncOptions: [CreateNamespace=true]
