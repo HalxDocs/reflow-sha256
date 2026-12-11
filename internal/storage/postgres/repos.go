@@ -363,7 +363,9 @@ var _ = scrubbedTrunc
 // --- AuditRepository adapter -----------------------------------------------------
 
 // Append appends an audit event (jobs.AuditRepository).
-func (s *Store) Append(ctx context.Context, event jobs.AuditEvent) error { return s.AppendAudit(ctx, event) }
+func (s *Store) Append(ctx context.Context, event jobs.AuditEvent) error {
+	return s.AppendAudit(ctx, event)
+}
 
 // List lists audit events for a resource (jobs.AuditRepository).
 func (s *Store) List(ctx context.Context, resourceType, resourceID string, limit int) ([]jobs.AuditEvent, error) {
