@@ -1,0 +1,8 @@
+# Kargo Project + Warehouse + Stages for Reflow release promotion.
+# Kargo promotes *software releases* (immutable image digests); it must not
+# promote / sequence individual customer data backfills (those are Reflow /
+# Temporal operations). Data-operation definitions are separate.
+apiVersion: kargo.akuity.io/v1alpha1
+kind: Project
+metadata:
+  name: reflow
