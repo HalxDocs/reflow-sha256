@@ -21,7 +21,6 @@ type Source struct {
 	Records   []connectors.Record
 	KeyColumn string
 	KeyType   connectors.KeyType
-	closed    bool
 }
 
 // NewSource returns a source over records ordered by key column.
@@ -62,9 +61,6 @@ func (s *Source) Plan(_ context.Context, spec connectors.ReadSpec) (connectors.P
 
 // ReadBatch reads up to limit records strictly after cursor.
 func (s *Source) ReadBatch(_ context.Context, cursor connectors.Cursor, limit int) (connectors.Batch, error) {
-	if s.closed {
-		return connectors.Batch{}, fmt.Errorf("source closed")
-	}
 	if limit <= 0 {
 		limit = 1000
 	}
@@ -89,8 +85,8 @@ func (s *Source) ReadBatch(_ context.Context, cursor connectors.Cursor, limit in
 	return connectors.Batch{Records: out, NextCursor: next, SourceCount: len(out)}, nil
 }
 
-// Close marks the source closed.
-func (s *Source) Close(context.Context) error { s.closed = true; return nil }
+// Close is a no-op.
+func (s *Source) Close(context.Context) error { return nil }
 
 // --- Destination ------------------------------------------------------------
 
@@ -114,8 +110,6 @@ type Destination struct {
 	FailAfterCommitOnce  map[string]bool // batchID -> inject "committed but response lost"
 	FailBeforeCommitOnce map[string]bool
 	injected             map[string]bool
-
-	closed bool
 }
 
 // NewDestination returns an empty destination.
@@ -153,9 +147,6 @@ func mergeKeyOf(rec connectors.Record, keys []string) string {
 func (d *Destination) WriteBatch(_ context.Context, batch connectors.Batch, idempotencyKey string) (connectors.WriteResult, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.closed {
-		return connectors.WriteResult{}, fmt.Errorf("destination closed")
-	}
 	batchID := idempotencyKey
 	if batchID == "" {
 		batchID = batch.ID
@@ -227,13 +218,8 @@ func (d *Destination) Reconcile(_ context.Context, batchID string) (connectors.R
 	return connectors.ReconcileResult{BatchID: batchID, Committed: false, Status: "not_committed"}, nil
 }
 
-// Close closes the destination.
-func (d *Destination) Close(context.Context) error {
-	d.mu.Lock()
-	d.closed = true
-	d.mu.Unlock()
-	return nil
-}
+// Close is a no-op.
+func (d *Destination) Close(context.Context) error { return nil }
 
 // CommittedCount returns number of unique committed batches.
 func (d *Destination) CommittedCount() int {
