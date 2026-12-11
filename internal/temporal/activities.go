@@ -36,11 +36,11 @@ type TransformFunc func(ctx context.Context, recs []connectors.Record) ([]connec
 
 // Activities holds activity dependencies. Safe for concurrent use.
 type Activities struct {
-	Runs       runs.Repository
+	Runs        runs.Repository
 	Checkpoints checkpoint.Store
-	Secrets    secrets.Resolver
-	Metrics    *observability.Registry
-	Logger     *slog.Logger
+	Secrets     secrets.Resolver
+	Metrics     *observability.Registry
+	Logger      *slog.Logger
 
 	NewSource      SourceFactory
 	NewDestination DestinationFactory
@@ -322,7 +322,7 @@ func appErr(err error, errType string, msg string) error {
 	return sdktemporal.NewApplicationError(msg, errType, safeErr(err))
 }
 
-func permanent(err error, msg string) error { return appErr(err, ErrTypePermanent, msg) }
+func permanent(err error, msg string) error    { return appErr(err, ErrTypePermanent, msg) }
 func retryableErr(err error, msg string) error { return appErr(err, ErrTypeRetryable, msg) }
 func uncertainErr(err error, msg string) error { return appErr(err, ErrTypeUncertain, msg) }
 
