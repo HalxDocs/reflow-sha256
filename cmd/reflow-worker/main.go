@@ -65,19 +65,19 @@ func run() error {
 	metrics := observability.NewRegistry()
 
 	activities := &temporalx.Activities{
-		Runs:       store,
+		Runs:        store,
 		Checkpoints: postgresx.NewCheckpointStore(pool),
-		Secrets:    sec,
-		Metrics:    metrics,
-		Logger:     logger,
+		Secrets:     sec,
+		Metrics:     metrics,
+		Logger:      logger,
 	}
 
 	w := sdkworker.New(temporalClient, cfg.TemporalTaskQueue, sdkworker.Options{
 		// Bounded worker concurrency; per-job/per-connector/per-destination
 		// limits are enforced inside connectors + workflow pacing.
-		MaxConcurrentActivityExecutionSize: 10,
+		MaxConcurrentActivityExecutionSize:     10,
 		MaxConcurrentWorkflowTaskExecutionSize: 5,
-		WorkerStopTimeout:                  30 * time.Second,
+		WorkerStopTimeout:                      30 * time.Second,
 	})
 	temporalx.Register(w, activities)
 
