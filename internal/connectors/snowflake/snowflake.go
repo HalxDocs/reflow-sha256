@@ -420,7 +420,10 @@ func (d *Destination) WriteBatch(ctx context.Context, batch connectors.Batch, id
 		stageSchema = schema
 	}
 
-	stagingSQL := BuildStagingTableSQL(stageSchema, stagingName, merged.Database, schema, merged.Table)
+	stagingSQL, err := BuildStagingTableSQL(stageSchema, stagingName, merged.Database, schema, merged.Table)
+	if err != nil {
+		return connectors.WriteResult{}, err
+	}
 	if _, err := d.db.ExecContext(ctx, stagingSQL); err != nil {
 		return connectors.WriteResult{}, fmt.Errorf("snowflake: create staging table: %w", err)
 	}
