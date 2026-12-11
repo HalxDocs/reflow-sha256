@@ -2,6 +2,7 @@ package snowflake
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/HalxDocs/reflow/internal/jobs"
@@ -30,6 +31,19 @@ func validateIdent(field, value string, required bool) error {
 	return jobs.ValidateIdentifier(field, value, required)
 }
 
+// fileNameRe permits safe generated file names (no path separators / spaces).
+var fileNameRe = regexp.MustCompile(`^[A-Za-z0-9_.\-]+$`)
+
+func validateFileName(field, name string) error {
+	if name == "" {
+		return fmt.Errorf("%s is required", field)
+	}
+	if !fileNameRe.MatchString(name) {
+		return fmt.Errorf("%s %q is not a safe file name", field, name)
+	}
+	return nil
+}
+
 // BatchLogTableName returns the batch-log table for reconciliation.
 func BatchLogTableName(schema string) string { return QualifiedName("", schema, "REFLOW_BATCH_LOG") }
 
@@ -52,20 +66,38 @@ func BuildBatchLogTableSQL(schema string) string {
 
 // BuildStagingTableSQL creates a per-batch temporary staging table shaped like
 // the target (no data copied). stagingName must be a validated identifier.
-func BuildStagingTableSQL(schema, stagingName, targetDatabase, targetSchema, targetTable string) string {
+func BuildStagingTableSQL(schema, stagingName, targetDatabase, targetSchema, targetTable string) (string, error) {
+	if err := validateIdent("schema", schema, false); err != nil {
+		return "", err
+	}
+	if err := validateIdent("staging_name", stagingName, true); err != nil {
+		return "", err
+	}
+	if err := validateIdent("target_database", targetDatabase, false); err != nil {
+		return "", err
+	}
+	if err := validateIdent("target_schema", targetSchema, false); err != nil {
+		return "", err
+	}
+	if err := validateIdent("target_table", targetTable, true); err != nil {
+		return "", err
+	}
 	return fmt.Sprintf(`CREATE OR REPLACE TEMPORARY TABLE %s LIKE %s`,
 		QualifiedName("", schema, stagingName),
-		QualifiedName(targetDatabase, targetSchema, targetTable))
+		QualifiedName(targetDatabase, targetSchema, targetTable)), nil
 }
 
 // BuildCopySQL builds COPY INTO staging from an internal-staged CSV file.
 // stageName is a validated staging identifier; columns are validated target
 // columns; fileName is a generated safe file name.
 func BuildCopySQL(schema, stagingName string, columns []string, fileName string) (string, error) {
+	if err := validateIdent("schema", schema, false); err != nil {
+		return "", err
+	}
 	if err := validateIdent("staging_name", stagingName, true); err != nil {
 		return "", err
 	}
-	if err := validateIdent("file_name", fileName, true); err != nil {
+	if err := validateFileName("file_name", fileName); err != nil {
 		return "", err
 	}
 	if len(columns) == 0 {
@@ -85,6 +117,21 @@ func BuildCopySQL(schema, stagingName string, columns []string, fileName string)
 
 // BuildAppendSQL builds an append (INSERT ... SELECT) from staging.
 func BuildAppendSQL(targetDatabase, targetSchema, targetTable, stagingSchema, stagingName string, columns []string) (string, error) {
+	if err := validateIdent("target_database", targetDatabase, false); err != nil {
+		return "", err
+	}
+	if err := validateIdent("target_schema", targetSchema, false); err != nil {
+		return "", err
+	}
+	if err := validateIdent("target_table", targetTable, true); err != nil {
+		return "", err
+	}
+	if err := validateIdent("staging_schema", stagingSchema, false); err != nil {
+		return "", err
+	}
+	if err := validateIdent("staging_name", stagingName, true); err != nil {
+		return "", err
+	}
 	var quoted []string
 	for i, c := range columns {
 		if err := validateIdent(fmt.Sprintf("columns[%d]", i), c, true); err != nil {
@@ -113,6 +160,21 @@ func prefixed(quoted []string, prefix string) []string {
 // BuildMergeUpsertSQL builds an idempotent MERGE keyed on business keys.
 // Staging is deduplicated (last row per key wins) before merge.
 func BuildMergeUpsertSQL(targetDatabase, targetSchema, targetTable, stagingSchema, stagingName string, mergeKeys, columns []string) (string, error) {
+	if err := validateIdent("target_database", targetDatabase, false); err != nil {
+		return "", err
+	}
+	if err := validateIdent("target_schema", targetSchema, false); err != nil {
+		return "", err
+	}
+	if err := validateIdent("target_table", targetTable, true); err != nil {
+		return "", err
+	}
+	if err := validateIdent("staging_schema", stagingSchema, false); err != nil {
+		return "", err
+	}
+	if err := validateIdent("staging_name", stagingName, true); err != nil {
+		return "", err
+	}
 	if len(mergeKeys) == 0 {
 		return "", fmt.Errorf("merge_upsert requires merge_keys")
 	}
