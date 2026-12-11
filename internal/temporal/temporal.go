@@ -27,23 +27,23 @@ const (
 
 	PartitionDefault = "partition-0"
 
-	ActivityValidateEndpoints = "ValidateEndpoints"
-	ActivityPlanPartitions    = "PlanPartitions"
+	ActivityValidateEndpoints  = "ValidateEndpoints"
+	ActivityPlanPartitions     = "PlanPartitions"
 	ActivityReadTransformWrite = "ReadTransformWrite"
-	ActivityReconcileBatch    = "ReconcileBatch"
-	ActivityListBatches       = "ListBatches"
-	ActivityMarkRunStatus     = "MarkRunStatus"
-	ActivityRecordRunEvent    = "RecordRunEvent"
+	ActivityReconcileBatch     = "ReconcileBatch"
+	ActivityListBatches        = "ListBatches"
+	ActivityMarkRunStatus      = "MarkRunStatus"
+	ActivityRecordRunEvent     = "RecordRunEvent"
 )
 
 // BackfillInput is the immutable workflow input. ConfigSnapshot was frozen at
 // run creation; connections carry non-secret metadata + secret references
 // (secrets are resolved inside activities, never in workflow history output).
 type BackfillInput struct {
-	RunID       string `json:"run_id"`
-	JobID       string `json:"job_id"`
-	ProjectID   string `json:"project_id"`
-	CreatedBy   string `json:"created_by,omitempty"`
+	RunID     string `json:"run_id"`
+	JobID     string `json:"job_id"`
+	ProjectID string `json:"project_id"`
+	CreatedBy string `json:"created_by,omitempty"`
 
 	ConfigSnapshot jobs.JobConfig `json:"config_snapshot"`
 
@@ -62,22 +62,22 @@ type ConnectionSnapshot struct {
 
 // BackfillResult summarizes a completed run.
 type BackfillResult struct {
-	RunID            string `json:"run_id"`
-	Status           string `json:"status"`
-	BatchesCompleted int    `json:"batches_completed"`
-	BatchesFailed    int    `json:"batches_failed"`
-	SourceCount      int64  `json:"source_count"`
-	DestinationCount int64  `json:"destination_count"`
-	CheckpointPosition string `json:"checkpoint_position,omitempty"`
-	NeedsReconciliation bool `json:"needs_reconciliation"`
-	ErrorCode        string `json:"error_code,omitempty"`
-	ErrorMessage     string `json:"error_message,omitempty"`
+	RunID               string `json:"run_id"`
+	Status              string `json:"status"`
+	BatchesCompleted    int    `json:"batches_completed"`
+	BatchesFailed       int    `json:"batches_failed"`
+	SourceCount         int64  `json:"source_count"`
+	DestinationCount    int64  `json:"destination_count"`
+	CheckpointPosition  string `json:"checkpoint_position,omitempty"`
+	NeedsReconciliation bool   `json:"needs_reconciliation"`
+	ErrorCode           string `json:"error_code,omitempty"`
+	ErrorMessage        string `json:"error_message,omitempty"`
 }
 
 // Partition is a unit of work; v1 runs a single partition.
 type Partition struct {
-	ID   string `json:"id"`
-	Key  string `json:"key,omitempty"`
+	ID  string `json:"id"`
+	Key string `json:"key,omitempty"`
 }
 
 // BatchInput is one ReadTransformWrite activity call.
@@ -98,12 +98,12 @@ type BatchInput struct {
 
 // BatchResult reports one committed (or empty) batch.
 type BatchResult struct {
-	BatchID         string `json:"batch_id"`
-	SourceCount     int    `json:"source_count"`
-	DestinationCount int   `json:"destination_count"`
+	BatchID            string `json:"batch_id"`
+	SourceCount        int    `json:"source_count"`
+	DestinationCount   int    `json:"destination_count"`
 	CheckpointPosition string `json:"checkpoint_position"`
-	Duplicate       bool   `json:"duplicate"`
-	Skipped         bool   `json:"skipped"` // empty page = run done for partition
+	Duplicate          bool   `json:"duplicate"`
+	Skipped            bool   `json:"skipped"` // empty page = run done for partition
 }
 
 // ReconcileBatchInput asks reconciliation for a committed batch.
@@ -148,13 +148,13 @@ type MarkRunStatusInput struct {
 	SetStartedAt  bool `json:"set_started_at,omitempty"`
 	SetFinishedAt bool `json:"set_finished_at,omitempty"`
 
-	SourceCount      *int64 `json:"source_count,omitempty"`
-	DestinationCount *int64 `json:"destination_count,omitempty"`
-	BatchesCompleted *int   `json:"batches_completed,omitempty"`
-	BatchesFailed    *int   `json:"batches_failed,omitempty"`
+	SourceCount        *int64  `json:"source_count,omitempty"`
+	DestinationCount   *int64  `json:"destination_count,omitempty"`
+	BatchesCompleted   *int    `json:"batches_completed,omitempty"`
+	BatchesFailed      *int    `json:"batches_failed,omitempty"`
 	CheckpointPosition *string `json:"checkpoint_position,omitempty"`
-	ErrorCode        *string `json:"error_code,omitempty"`
-	ErrorMessage     *string `json:"error_message,omitempty"`
+	ErrorCode          *string `json:"error_code,omitempty"`
+	ErrorMessage       *string `json:"error_message,omitempty"`
 }
 
 // RecordRunEventInput appends a run event.
@@ -167,12 +167,12 @@ type RecordRunEventInput struct {
 // Error type names used with temporal.NewApplicationError; registered in
 // RetryPolicy.NonRetryableErrorTypes.
 const (
-	ErrTypePermanent    = "Permanent"
-	ErrTypeValidation   = "Validation"
-	ErrTypeUnsupported  = "UnsupportedOperation"
-	ErrTypeUncertain    = "Uncertain"
-	ErrTypeRetryable    = "Retryable"
-	ErrTypeCheckpoint   = "CheckpointConflict"
+	ErrTypePermanent   = "Permanent"
+	ErrTypeValidation  = "Validation"
+	ErrTypeUnsupported = "UnsupportedOperation"
+	ErrTypeUncertain   = "Uncertain"
+	ErrTypeRetryable   = "Retryable"
+	ErrTypeCheckpoint  = "CheckpointConflict"
 )
 
 // DefaultRetryPolicy returns bounded retries with backoff + jitter applied by
@@ -184,10 +184,10 @@ func DefaultRetryPolicy(maxAttempts int) *RetryPolicy {
 		maxAttempts = 5
 	}
 	return &RetryPolicy{
-		InitialInterval:    time.Second,
-		BackoffCoefficient: 2.0,
-		MaximumInterval:    time.Minute,
-		MaximumAttempts:    maxAttempts,
+		InitialInterval:        time.Second,
+		BackoffCoefficient:     2.0,
+		MaximumInterval:        time.Minute,
+		MaximumAttempts:        maxAttempts,
 		NonRetryableErrorTypes: []string{ErrTypePermanent, ErrTypeValidation, ErrTypeUnsupported},
 	}
 }
@@ -195,9 +195,9 @@ func DefaultRetryPolicy(maxAttempts int) *RetryPolicy {
 // RetryPolicy is a thin mirror of temporal.RetryPolicy kept here so policy
 // construction doesn't leak SDK types into callers; converted in workflow.go.
 type RetryPolicy struct {
-	InitialInterval    time.Duration
-	BackoffCoefficient float64
-	MaximumInterval    time.Duration
-	MaximumAttempts    int
+	InitialInterval        time.Duration
+	BackoffCoefficient     float64
+	MaximumInterval        time.Duration
+	MaximumAttempts        int
 	NonRetryableErrorTypes []string
 }
