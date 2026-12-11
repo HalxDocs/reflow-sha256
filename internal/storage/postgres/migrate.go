@@ -18,18 +18,19 @@ var migrationsFS embed.FS
 // runs in its own transaction and is recorded in schema_migrations. Safe to
 // run concurrently with advisory lock.
 func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
+	// Serialize concurrent migrators (e.g. API + worker startup) before
+	// touching shared DDL. Advisory lock prevents CREATE TABLE races.
+	if _, err := pool.Exec(ctx, `SELECT pg_advisory_lock(727271)`); err != nil {
+		return fmt.Errorf("migrate: advisory lock: %w", err)
+	}
+	defer func() { _, _ = pool.Exec(context.Background(), `SELECT pg_advisory_unlock(727271)`) }()
+
 	if _, err := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    TEXT PRIMARY KEY,
 		applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
 	)`); err != nil {
 		return fmt.Errorf("migrate: create schema_migrations: %w", err)
 	}
-
-	// Serialize concurrent migrators (e.g. API + worker startup).
-	if _, err := pool.Exec(ctx, `SELECT pg_advisory_lock(727271)`); err != nil {
-		return fmt.Errorf("migrate: advisory lock: %w", err)
-	}
-	defer func() { _, _ = pool.Exec(context.Background(), `SELECT pg_advisory_unlock(727271)`) }()
 
 	entries, err := migrationsFS.ReadDir("migrations")
 	if err != nil {
