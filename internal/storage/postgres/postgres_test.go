@@ -1,7 +1,11 @@
 package postgres
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"math/rand"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -260,7 +264,7 @@ func TestRunRepoAndBatchAndEvents(t *testing.T) {
 	}
 	list, _ = s.ListBatches(t.Context(), runID, 100)
 	for _, bb := range list {
-		if bb.ID == "b2-" + runID && strings.Contains(bb.ErrorMessage, "hunter2") {
+		if bb.ID == "b2-"+runID && strings.Contains(bb.ErrorMessage, "hunter2") {
 			t.Fatalf("secret in error message: %q", bb.ErrorMessage)
 		}
 	}
@@ -384,4 +388,57 @@ func TestAuditEventsAppendAndScrub(t *testing.T) {
 	if events[0].Metadata["password"] != "[REDACTED]" {
 		t.Fatalf("audit scrub: %+v", events[0].Metadata)
 	}
+}
+
+func TestConcurrentMigrations(t *testing.T) {
+	dsn := testDSN(t)
+	// Create a scratch database.
+	admin, err := Open(t.Context(), replaceDBName(dsn, "postgres"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+
+	scratchName := randNameReflow("reflow_mig")
+	if _, err := admin.Exec(t.Context(), `CREATE DATABASE `+scratchName); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = admin.Exec(context.Background(), `DROP DATABASE IF EXISTS `+scratchName+` WITH (FORCE)`)
+	})
+
+	scratchDSN := replaceDBName(dsn, scratchName)
+	pool, err := Open(t.Context(), scratchDSN)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+
+	const workers = 4
+	errCh := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		go func() { errCh <- Migrate(context.Background(), pool) }()
+	}
+	for i := 0; i < workers; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatalf("concurrent migrate %d: %v", i, err)
+		}
+	}
+	// Re-run on shared pool; no-op.
+	if err := Migrate(t.Context(), pool); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func randNameReflow(prefix string) string {
+	return fmt.Sprintf("%s_%d", prefix, rand.Intn(1_000_000))
+}
+
+func replaceDBName(dsn, name string) string {
+	u, err := url.Parse(dsn)
+	if err != nil {
+		return dsn
+	}
+	u.Path = "/" + name
+	return u.String()
 }
