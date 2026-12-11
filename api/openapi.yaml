@@ -1,0 +1,359 @@
+openapi: 3.0.3
+info:
+  title: Reflow API
+  version: 0.1.0
+  description: |
+    Reliable data backfills, migrations and recovery. Jobs + connections,
+    immutable runs, checkpointed batch execution, safe retries + reconciliation,
+    pause / resume / cancel, events + audit. Secrets are `secret_ref`
+    references; no plaintext credentials. See docs/architecture/batch-protocol.md.
+servers:
+  - url: http://localhost:8080
+
+security:
+  - bearerAuth: []
+
+paths:
+  /healthz:
+    get:
+      summary: Liveness
+      security: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Ok" } } } }
+  /readyz:
+    get:
+      summary: Readiness (checks backing services)
+      security: []
+      responses:
+        "200": { description: Ready, content: { application/json: { schema: { $ref: "#/components/schemas/Ok" } } } }
+        "503": { description: Not ready, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+  /metrics:
+    get:
+      summary: Prometheus metrics
+      responses:
+        "200": { description: Metrics, content: { text/plain: { schema: { type: string } } } }
+
+  /v1/connections:
+    post:
+      summary: Register a connection (non-secret metadata + secret_ref)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateConnectionRequest" }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Connection" } } } }
+        "422": { description: Validation, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "409": { description: Conflict, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+    get:
+      summary: List connections
+      parameters:
+        - { name: project_id, in: query, schema: { type: string } }
+        - { name: kind, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Connections
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  connections: { type: array, items: { $ref: "#/components/schemas/Connection" } }
+  /v1/connections/{id}:
+    get:
+      summary: Read a connection
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: Connection, content: { application/json: { schema: { $ref: "#/components/schemas/Connection" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+
+  /v1/jobs:
+    post:
+      summary: Create a job
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateJobRequest" } } }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+        "422": { description: Validation, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+    get:
+      summary: List jobs
+      parameters: [ { name: project_id, in: query, schema: { type: string } } ]
+      responses:
+        "200":
+          description: Jobs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  jobs: { type: array, items: { $ref: "#/components/schemas/Job" } }
+  /v1/jobs/{id}:
+    get:
+      summary: Read job configuration + status
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: Job, content: { application/json: { schema: { $ref: "#/components/schemas/Job" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+  /v1/jobs/{id}:validate:
+    post:
+      summary: Validate configuration, credentials, connectivity, schema, permissions
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: ValidationReport, content: { application/json: { schema: { $ref: "#/components/schemas/ValidateReport" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+  /v1/jobs/{id}:plan:
+    post:
+      summary: Generate a non-executing plan
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: PlanReport, content: { application/json: { schema: { $ref: "#/components/schemas/PlanReport" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+  /v1/jobs/{id}/runs:
+    post:
+      summary: Start a new immutable run
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "201": { description: RunCreated, content: { application/json: { schema: { $ref: "#/components/schemas/CreateRunResponse" } } } }
+        "422": { description: Validation, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+        "409": { description: Conflict, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+    get:
+      summary: List runs for a job
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: project_id, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: Runs
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runs: { type: array, items: { $ref: "#/components/schemas/Run" } }
+
+  /v1/runs/{id}:
+    get:
+      summary: Read run status + progress
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: Run, content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
+        "404": { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/ErrorEnvelope" } } } }
+  /v1/runs/{id}:pause:
+    post:
+      summary: Request pause at next batch boundary
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "202": { description: Accepted, content: { application/json: { schema: { $ref: "#/components/schemas/SignalResponse" } } } }
+  /v1/runs/{id}:resume:
+    post:
+      summary: Resume a paused run
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "202": { description: Accepted, content: { application/json: { schema: { $ref: "#/components/schemas/SignalResponse" } } } }
+  /v1/runs/{id}:cancel:
+    post:
+      summary: Request cancellation at next batch boundary
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "202": { description: Accepted, content: { application/json: { schema: { $ref: "#/components/schemas/SignalResponse" } } } }
+  /v1/runs/{id}/batches:
+    get:
+      summary: Inspect batch-level outcomes
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200":
+          description: Batches
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batches: { type: array, items: { $ref: "#/components/schemas/BatchRecord" } }
+  /v1/runs/{id}/events:
+    get:
+      summary: Read run event history
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200":
+          description: Events
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events: { type: array, items: { $ref: "#/components/schemas/RunEvent" } }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Ok: { type: object, properties: { ok: { type: boolean } } }
+    ErrorEnvelope:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            request_id: { type: string }
+
+    Connection:
+      type: object
+      properties:
+        id: { type: string }
+        project_id: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [postgres, snowflake, dynamodb, memory] }
+        secret_ref: { type: string, description: "Secret reference URI; never a plaintext secret." }
+        config_json: { type: object, additionalProperties: true, description: Non-secret settings. }
+        created_at: { type: string, format: date-time }
+    CreateConnectionRequest:
+      type: object
+      required: [name, kind]
+      properties:
+        project_id: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [postgres, snowflake, dynamodb, memory] }
+        secret_ref: { type: string }
+        config_json: { type: object, additionalProperties: true }
+
+    JobConfig:
+      type: object
+      properties:
+        source:
+          type: object
+          properties:
+            kind: { type: string }
+            schema: { type: string }
+            table: { type: string }
+            key_column: { type: string }
+            key_type: { type: string, enum: [integer, text] }
+            columns: { type: array, items: { type: string } }
+            start_key: { type: string }
+            end_key: { type: string }
+        destination:
+          type: object
+          properties:
+            kind: { type: string }
+            database: { type: string }
+            schema: { type: string }
+            table: { type: string }
+            staging_schema: { type: string }
+            merge_keys: { type: array, items: { type: string } }
+            partition_column: { type: string }
+        batch_size: { type: integer, minimum: 1 }
+        concurrency: { type: integer, minimum: 1 }
+        checkpoint_strategy: { type: string }
+        write_semantics: { type: string, enum: [append, merge_upsert, replace_partition] }
+        consistency_model: { type: string, enum: [snapshot, high_water_mark, immutable_range] }
+        rate_limit_per_second: { type: number, minimum: 0 }
+        max_attempts: { type: integer, minimum: 1 }
+    Job:
+      type: object
+      properties:
+        id: { type: string }
+        project_id: { type: string }
+        name: { type: string }
+        source_connection_id: { type: string }
+        destination_connection_id: { type: string }
+        config: { $ref: "#/components/schemas/JobConfig" }
+        version: { type: integer }
+    CreateJobRequest:
+      type: object
+      required: [name]
+      properties:
+        project_id: { type: string }
+        name: { type: string }
+        source_connection_id: { type: string }
+        source_connection_name: { type: string }
+        destination_connection_id: { type: string }
+        destination_connection_name: { type: string }
+        config: { $ref: "#/components/schemas/JobConfig" }
+
+    Run:
+      type: object
+      properties:
+        id: { type: string }
+        job_id: { type: string }
+        project_id: { type: string }
+        config_snapshot: { $ref: "#/components/schemas/JobConfig" }
+        status:
+          type: string
+          enum: [created, validated, running, paused, completed, failed, cancelled, needs-reconciliation]
+        temporal_workflow_id: { type: string }
+        temporal_run_id: { type: string }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+        source_count: { type: integer }
+        destination_count: { type: integer }
+        batches_completed: { type: integer }
+        batches_failed: { type: integer }
+        checkpoint_position: { type: string }
+        error_code: { type: string }
+        error_message: { type: string }
+    CreateRunResponse:
+      type: object
+      properties:
+        run: { $ref: "#/components/schemas/Run" }
+    SignalResponse:
+      type: object
+      properties:
+        accepted: { type: boolean }
+        verb: { type: string }
+        run_id: { type: string }
+
+    BatchRecord:
+      type: object
+      properties:
+        id: { type: string, description: Deterministic batch ID. }
+        run_id: { type: string }
+        partition_id: { type: string }
+        batch_key: { type: string }
+        status: { type: string, enum: [pending, running, committed, failed, needs-reconciliation] }
+        attempts: { type: integer }
+        source_count: { type: integer }
+        destination_count: { type: integer }
+        error_code: { type: string }
+        error_message: { type: string }
+        load_id: { type: string }
+        query_id: { type: string }
+    RunEvent:
+      type: object
+      properties:
+        id: { type: integer }
+        run_id: { type: string }
+        event_type: { type: string }
+        payload_json: { type: object, additionalProperties: true }
+        occurred_at: { type: string, format: date-time }
+
+    ValidateReport:
+      type: object
+      properties:
+        job_id: { type: string }
+        valid: { type: boolean }
+        checks: { type: array, items: { type: string } }
+        errors: { type: array, items: { type: string } }
+        warnings: { type: array, items: { type: string } }
+    PlanReport:
+      type: object
+      properties:
+        job_id: { type: string }
+        source: { type: string }
+        destination: { type: string }
+        selected_range: { type: string }
+        estimated_records: { type: integer }
+        estimated_batches: { type: integer }
+        batch_size: { type: integer }
+        concurrency: { type: integer }
+        batch_strategy: { type: string }
+        consistency_model: { type: string }
+        rate_limit_per_second: { type: number }
+        write_semantics: { type: string }
+        risks: { type: array, items: { type: string } }
+        non_destructive: { type: boolean }
+        errors: { type: array, items: { type: string } }
