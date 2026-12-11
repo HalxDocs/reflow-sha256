@@ -203,17 +203,10 @@ func joinComma(parts []string) string {
 	return out
 }
 
-// InsertBatch upserts a batch record.
+// InsertBatch records a batch attempt. Retried attempts reuse the
+// deterministic batch ID; identity fields (run, partition, batch key) are never
+// rewritten.
 func (s *Store) InsertBatch(ctx context.Context, b runs.BatchRecord) error {
-	return s.upsertBatch(ctx, b)
-}
-
-// UpdateBatch upserts a batch record.
-func (s *Store) UpdateBatch(ctx context.Context, b runs.BatchRecord) error {
-	return s.upsertBatch(ctx, b)
-}
-
-func (s *Store) upsertBatch(ctx context.Context, b runs.BatchRecord) error {
 	started := b.StartedAt
 	finished := b.FinishedAt
 	errMsg := ""
@@ -224,21 +217,36 @@ func (s *Store) upsertBatch(ctx context.Context, b runs.BatchRecord) error {
 		INSERT INTO batches (id, run_id, partition_id, batch_key, status, attempts,
 			source_count, destination_count, error_code, error_message, load_id, query_id, started_at, finished_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
-		ON CONFLICT (id) DO UPDATE SET
-			status=EXCLUDED.status,
-			attempts=EXCLUDED.attempts,
-			source_count=EXCLUDED.source_count,
-			destination_count=EXCLUDED.destination_count,
-			error_code=EXCLUDED.error_code,
-			error_message=EXCLUDED.error_message,
-			load_id=COALESCE(EXCLUDED.load_id, batches.load_id),
-			query_id=COALESCE(EXCLUDED.query_id, batches.query_id),
-			started_at=COALESCE(EXCLUDED.started_at, batches.started_at),
-			finished_at=EXCLUDED.finished_at`,
+		ON CONFLICT (id) DO NOTHING`,
 		b.ID, b.RunID, partitionOrDefault(b.PartitionID), b.BatchKey, string(b.Status), b.Attempts,
 		b.SourceCount, b.DestinationCount, nullIfEmpty(b.ErrorCode), nullIfEmpty(errMsg), nullIfEmpty(b.LoadID), nullIfEmpty(b.QueryID), started, finished)
 	if err != nil {
-		return fmt.Errorf("upsert batch: %w", err)
+		return fmt.Errorf("insert batch: %w", err)
+	}
+	return nil
+}
+
+// UpdateBatch records a batch outcome for an existing batch ID.
+func (s *Store) UpdateBatch(ctx context.Context, b runs.BatchRecord) error {
+	errMsg := ""
+	if b.ErrorMessage != "" {
+		errMsg = scrubbedTrunc(b.ErrorMessage, 4096)
+	}
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE batches SET
+			status=$2, attempts=$3, source_count=$4, destination_count=$5,
+			error_code=$6, error_message=$7,
+			load_id=COALESCE($8, load_id), query_id=COALESCE($9, query_id),
+			started_at=COALESCE(started_at, $10), finished_at=$11
+		WHERE id=$1`,
+		b.ID, string(b.Status), b.Attempts, b.SourceCount, b.DestinationCount,
+		nullIfEmpty(b.ErrorCode), nullIfEmpty(errMsg), nullIfEmpty(b.LoadID), nullIfEmpty(b.QueryID), b.StartedAt, b.FinishedAt)
+	if err != nil {
+		return fmt.Errorf("update batch: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		// Batch wasn't recorded (e.g. recording lost); insert it.
+		return s.InsertBatch(ctx, b)
 	}
 	return nil
 }
