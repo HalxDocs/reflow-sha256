@@ -1,0 +1,42 @@
+# Argo CD Application for Reflow. Argo CD reconciles desired cluster state;
+# it does NOT orchestrate customer data backfills. Replace repoURL + revision.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: reflow
+  namespace: argocd
+  labels:
+    app.kubernetes.io/name: reflow
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/HalxDocs/reflow
+    targetRevision: main
+    path: charts/reflow
+    helm:
+      releaseName: reflow
+      valueFiles:
+        - values.yaml
+      valuesObject:
+        image:
+          digest: ""            # Kargo updates immutable digest; prefer @sha256 digests
+        secrets:
+          existingSecret: reflow-secrets
+        database:
+          urlSecretRef: reflow-secrets
+        config:
+          env: production
+          autoMigrate: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: reflow
+  syncPolicy:
+    automated:
+      prune: false              # start conservative; enable after verification
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 3
+      backoff: { duration: 30s, factor: 2, maxDuration: 3m }
