@@ -1,0 +1,70 @@
+# Stage chain: dev -> staging -> prod. Promote immutable image digests.
+# dev: automatic; staging: automatic after dev + checks; prod: human/policy.
+apiVersion: kargo.akuity.io/v1alpha1
+kind: Stage
+metadata:
+  name: dev
+  namespace: reflow
+spec:
+  requestedFreightOrigins:
+    - kind: Warehouse
+      name: reflow-images
+  promotionMechanisms:
+    helm:
+      images:
+        - { repoURL: ghcr.io/HalxDocs/reflow, valueKey: image.digest }
+      update:
+        repoURL: https://github.com/HalxDocs/reflow
+        branch: main
+        render: true
+        paths: [charts/reflow/values.dev.yaml]
+  verification:
+    analysisRun:
+      templates:
+        - name: smoke-and-recovery
+      args:
+        - { name: image-digest, valueFrom: { freightMetadata: { key: digest } } }
+---
+apiVersion: kargo.akuity.io/v1alpha1
+kind: Stage
+metadata:
+  name: staging
+  namespace: reflow
+spec:
+  requestedFreightOrigins:
+    - kind: Warehouse
+      name: reflow-images
+  promotionMechanisms:
+    helm:
+      images:
+        - { repoURL: ghcr.io/HalxDocs/reflow, valueKey: image.digest }
+      update:
+        repoURL: https://github.com/HalxDocs/reflow
+        branch: main
+        render: true
+        paths: [charts/reflow/values.staging.yaml]
+  verification:
+    analysisRun:
+      templates: [{ name: connector-integration-and-recovery }]
+---
+apiVersion: kargo.akuity.io/v1alpha1
+kind: Stage
+metadata:
+  name: prod
+  namespace: reflow
+spec:
+  requestedFreightOrigins:
+    - kind: Warehouse
+      name: reflow-images
+  promotionMechanisms:
+    helm:
+      images:
+        - { repoURL: ghcr.io/HalxDocs/reflow, valueKey: image.digest }
+      update:
+        repoURL: https://github.com/HalxDocs/reflow
+        branch: main
+        render: true
+        paths: [charts/reflow/values.production.yaml]
+  verification:
+    analysisRun:
+      templates: [{ name: smoke }]
