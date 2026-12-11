@@ -242,7 +242,7 @@ func BackfillWorkflow(ctx sdkworkflow.Context, in BackfillInput) (BackfillResult
 			if cfg.RateLimitPerSec > 0 && br.SourceCount > 0 {
 				// Pace roughly to rate limit; destination backpressure also
 				// applies inside connectors. workflow.Sleep is replay-safe.
-				perBatch := time.Duration(float64(br.SourceCount)/cfg.RateLimitPerSec*float64(time.Second))
+				perBatch := time.Duration(float64(br.SourceCount) / cfg.RateLimitPerSec * float64(time.Second))
 				if perBatch > 0 {
 					_ = sdkworkflow.Sleep(ctx, perBatch)
 				}
