@@ -36,7 +36,9 @@ func (s *Store) EnsureProject(ctx context.Context, id, name string) error {
 	return err
 }
 
-func scrubbedTrunc(s string, max int) string { return observability.Truncate(observability.Redact(s), max) }
+func scrubbedTrunc(s string, max int) string {
+	return observability.Truncate(observability.Redact(s), max)
+}
 
 // --- Connections -------------------------------------------------------------
 
@@ -291,7 +293,7 @@ type JobRepo struct{ s *Store }
 // Jobs returns a jobs.Repository view.
 func (s *Store) Jobs() jobs.Repository { return JobRepo{s} }
 
-func (r JobRepo) Create(ctx context.Context, job jobs.Job) error { return r.s.CreateJob(ctx, job) }
+func (r JobRepo) Create(ctx context.Context, job jobs.Job) error       { return r.s.CreateJob(ctx, job) }
 func (r JobRepo) Get(ctx context.Context, id string) (jobs.Job, error) { return r.s.GetJob(ctx, id) }
 func (r JobRepo) GetByName(ctx context.Context, projectID, name string) (jobs.Job, error) {
 	return r.s.GetJobByName(ctx, projectID, name)
@@ -357,3 +359,13 @@ func (s *Store) ListAudit(ctx context.Context, resourceType, resourceID string, 
 
 // _ keeps scrubbedTrunc referenced.
 var _ = scrubbedTrunc
+
+// --- AuditRepository adapter -----------------------------------------------------
+
+// Append appends an audit event (jobs.AuditRepository).
+func (s *Store) Append(ctx context.Context, event jobs.AuditEvent) error { return s.AppendAudit(ctx, event) }
+
+// List lists audit events for a resource (jobs.AuditRepository).
+func (s *Store) List(ctx context.Context, resourceType, resourceID string, limit int) ([]jobs.AuditEvent, error) {
+	return s.ListAudit(ctx, resourceType, resourceID, limit)
+}
