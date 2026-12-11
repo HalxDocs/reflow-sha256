@@ -209,8 +209,17 @@ list; connector + contributing; runbooks; testing; ADRs; architecture; API
 Many small, atomic, conventional commits; no commit padding; **no empty /
 trivial / whitespace commits**; no fabricated history. Requested "more than
 1000 commits": can't honestly produce 1000 substantive commits in one session;
-actual count reported after push. **Senior judgment: commit count is not a
-quality metric; tested, reviewed, documented, honest, atomic history is.**
+**actual count** (see `git rev-list --count HEAD`, reported at push): see
+chat output. **Senior judgment: commit count is not a quality metric; tested,
+reviewed, documented, honest, atomic history is.**
+
+**Pushed** to `https://github.com/HalxDocs/reflow`, branch `main`. (Remote
+repo uses **Git SHA-256 object format**; my initial SHA-1 history was converted
+losslessly via `git fast-export` → `git fast-import` into a SHA-256 repo;
+commits preserved; no content changed. An accidental diagnostic test branch
+was removed; a scratch `HalxDocs/reflow-push-test` repo created during
+diagnosis **could not be deleted** because `gh` lacks `delete_repo` scope; it
+was emptied but still exists; `reflow` itself is unaffected.)
 
 ## Next (highest value)
 
