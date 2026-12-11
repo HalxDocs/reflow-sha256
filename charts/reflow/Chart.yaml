@@ -1,0 +1,9 @@
+apiVersion: v2
+name: reflow
+description: Reflow — reliable data backfills, migrations and recovery
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords: [backfill, migration, recovery, data, temporal]
+home: https://github.com/HalxDocs/reflow
+sources: [https://github.com/HalxDocs/reflow]
