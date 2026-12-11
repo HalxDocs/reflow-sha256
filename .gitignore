@@ -1,0 +1,45 @@
+# Binaries
+/reflow
+/reflow-api
+/reflow-worker
+/bin/
+/dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test artifacts
+*.test
+*.out
+coverage.txt
+coverage.html
+/tmp/
+
+# Build cache
+/.cache/
+
+# Local environment / secrets (never commit secrets)
+.env
+.env.local
+.env.*.local
+.reflow/
+*.secret
+*.key
+*.pem
+.local-secrets/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docs builds
+docs/_build/
+site/
