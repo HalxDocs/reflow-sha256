@@ -2,6 +2,7 @@ package temporal
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	sdkactivity "go.temporal.io/sdk/activity"
@@ -251,17 +252,43 @@ func BackfillWorkflow(ctx sdkworkflow.Context, in BackfillInput) (BackfillResult
 	}
 
 	// --- Final reconciliation ---------------------------------------------------
+	// `completed` is a claim about remote state, not about local bookkeeping. We
+	// only make it when the destination positively confirms every batch this run
+	// believes it committed. Anything short of that — a failed listing, a failed
+	// reconciliation query, an unknown/non-committed outcome, or a row-count
+	// disagreement — is reported as needs-reconciliation so operators do not
+	// trust data that was never verified.
 	needsReconciliation := false
+	reconciliationDetail := ""
+	var reconciledDestinationCount int64
+
+	verifyFailed := func(batchID, reason string) {
+		needsReconciliation = true
+		if reconciliationDetail == "" {
+			reconciliationDetail = reason
+		}
+		emit(ctx, runID, runs.EventNeedsReconciliation, map[string]any{
+			"batch_id": batchID, "phase": "final_reconciliation", "reason": reason,
+		})
+	}
+
 	if result.BatchesCompleted > 0 {
 		sctx := shortOpts(ctx)
 		var committed []BatchSummary
-		if err := sdkworkflow.ExecuteActivity(sctx, ActivityListBatches, ListBatchesInput{RunID: runID, Status: "committed"}).Get(sctx, &committed); err == nil {
+		if err := sdkworkflow.ExecuteActivity(sctx, ActivityListBatches, ListBatchesInput{RunID: runID, Status: "committed"}).Get(sctx, &committed); err != nil {
+			// Without the committed batch set we cannot verify anything.
+			verifyFailed("", "cannot enumerate committed batches: "+observability.SafeError(err))
+		} else {
+			if len(committed) != result.BatchesCompleted {
+				verifyFailed("", fmt.Sprintf("recorded committed batches %d != batches completed %d",
+					len(committed), result.BatchesCompleted))
+			}
 			for _, b := range committed {
-				var rr ReconcileBatchResult
 				partitionID := b.PartitionID
 				if partitionID == "" {
 					partitionID = PartitionDefault
 				}
+				var rr ReconcileBatchResult
 				err := sdkworkflow.ExecuteActivity(sctx, ActivityReconcileBatch, ReconcileBatchInput{
 					RunID:                 runID,
 					BatchID:               b.ID,
@@ -269,14 +296,22 @@ func BackfillWorkflow(ctx sdkworkflow.Context, in BackfillInput) (BackfillResult
 					DestinationConnection: in.DestinationConnection,
 					ConfigSnapshot:        in.ConfigSnapshot,
 				}).Get(sctx, &rr)
-				if err != nil || !rr.Committed {
-					needsReconciliation = true
-					emit(ctx, runID, runs.EventNeedsReconciliation, map[string]any{
-						"batch_id": b.ID, "phase": "final_reconciliation", "status": rr.Status,
-					})
-					// Record discrepancy per batch; run marked
-					// needs-reconciliation rather than silently completed.
+				switch {
+				case err != nil:
+					verifyFailed(b.ID, "reconciliation query failed: "+observability.SafeError(err))
+				case !rr.Committed:
+					verifyFailed(b.ID, "destination does not confirm batch committed (status="+rr.Status+")")
+				case rr.Status != "committed":
+					verifyFailed(b.ID, "destination reported unexpected batch status "+rr.Status)
+				case rr.DestinationCount != b.DestinationCount:
+					verifyFailed(b.ID, fmt.Sprintf("destination count %d != recorded %d", rr.DestinationCount, b.DestinationCount))
+				default:
+					reconciledDestinationCount += int64(rr.DestinationCount)
 				}
+			}
+			if !needsReconciliation && reconciledDestinationCount != result.DestinationCount {
+				verifyFailed("", fmt.Sprintf("reconciled destination count %d != run destination count %d",
+					reconciledDestinationCount, result.DestinationCount))
 			}
 		}
 	}
@@ -284,9 +319,12 @@ func BackfillWorkflow(ctx sdkworkflow.Context, in BackfillInput) (BackfillResult
 	if needsReconciliation {
 		result.Status = string(runs.StatusNeedsReconciliation)
 		result.NeedsReconciliation = true
-		errMsg := "final reconciliation found discrepancies"
-		errCode := "reconciliation_discrepancy"
-		_ = markRun(ctx, runID, runs.StatusNeedsReconciliation, runs.EventNeedsReconciliation, map[string]any{}, func(m *MarkRunStatusInput) {
+		result.ErrorCode = "reconciliation_unverified"
+		result.ErrorMessage = reconciliationDetail
+		errCode := result.ErrorCode
+		errMsg := result.ErrorMessage
+		payload := map[string]any{"detail": reconciliationDetail}
+		_ = markRun(ctx, runID, runs.StatusNeedsReconciliation, runs.EventNeedsReconciliation, payload, func(m *MarkRunStatusInput) {
 			m.SetFinishedAt = true
 			m.ErrorCode = &errCode
 			m.ErrorMessage = &errMsg
