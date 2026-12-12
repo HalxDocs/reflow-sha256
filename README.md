@@ -112,8 +112,11 @@ requires no secrets in Git; `.env` is git-ignored.
    committed. Uncertain outcomes go to `needs-reconciliation`, not silent
    retry or silent success.
 5. **Reconciliation.** Batch log + destination counts + per-batch + final
-   reconciliation; a discrepancy yields `needs-reconciliation`, never a
-   truthful-sounding `completed`.
+   reconciliation. A run is `completed` **only** when the destination
+   positively confirms every batch this run believes it committed. If Reflow
+   cannot list the batches, cannot query the destination, gets an unknown /
+   non-committed outcome, or sees a row-count disagreement, the run is
+   `needs-reconciliation` — never a truthful-sounding `completed`.
 6. **Temporal recovery.** Runs are Temporal workflows; killing API/workers
    mid-run doesn't lose state; workers restart, in-flight activities retry
    safely, pause/resume/cancel retain checkpoints. Duplicate starts rejected.
