@@ -727,7 +727,13 @@ func (a *Activities) ListBatches(ctx context.Context, in ListBatchesInput) ([]Ba
 		if in.Status != "" && string(b.Status) != in.Status {
 			continue
 		}
-		out = append(out, BatchSummary{ID: b.ID, PartitionID: b.PartitionID, Status: string(b.Status)})
+		out = append(out, BatchSummary{
+			ID:               b.ID,
+			PartitionID:      b.PartitionID,
+			Status:           string(b.Status),
+			SourceCount:      b.SourceCount,
+			DestinationCount: b.DestinationCount,
+		})
 	}
 	return out, nil
 }
