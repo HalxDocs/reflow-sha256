@@ -73,6 +73,28 @@ key / range label).
   `needs-reconciliation` if can't resolve. Conservative default for unknown
   errors.
 
+## Final run status is a claim about remote state
+
+A run is marked `completed` only on **positive evidence** from the destination,
+never from local accounting alone. Before `completed`, the workflow:
+
+1. enumerates every batch recorded as `committed` for the run;
+2. checks the number of records it believes it committed matches that set;
+3. asks the destination to reconcile each batch ID;
+4. requires `committed` status and a destination row count equal to the
+   recorded count for that batch; and
+5. requires the reconciled counts to sum to the run's destination count.
+
+If any step cannot be performed or disagrees — listing fails, the destination
+query errors or returns `unknown`/`not_committed`, the count differs, or the
+batch set is incomplete — the run becomes `needs-reconciliation` with
+`error_code=reconciliation_unverified` and a human-readable reason. Reflow
+does **not** fall back to `completed` when it cannot see the destination.
+This deliberately means a non-persistent or per-invocation destination (for
+example the `memory` test connector) can never produce `completed`: its
+reconciliation truth is not durable across activities, so the honest outcome
+is `needs-reconciliation`.
+
 ## Source consistency
 
 Choose + document per connector:
