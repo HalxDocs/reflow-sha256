@@ -46,7 +46,7 @@ func workflowInput(runID string, batchSize int) BackfillInput {
 }
 
 func memActivities(records []connectors.Record, dest *memoryconn.Destination) *Activities {
-	a := &Activities{Checkpoints: checkpoint.NewMemory()}
+	a := &Activities{Checkpoints: checkpoint.NewMemory(), Runs: newFakeRunsRepo()}
 	a.NewSource = func(_ context.Context, _ ConnectionSnapshot, _ connectors.ReadSpec) (connectors.Source, error) {
 		return memoryconn.NewSource(records, "id", connectors.KeyTypeInteger), nil
 	}
