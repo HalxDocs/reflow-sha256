@@ -133,9 +133,11 @@ type ListBatchesInput struct {
 
 // BatchSummary is a recorded batch row.
 type BatchSummary struct {
-	ID          string `json:"id"`
-	PartitionID string `json:"partition_id"`
-	Status      string `json:"status"`
+	ID               string `json:"id"`
+	PartitionID      string `json:"partition_id"`
+	Status           string `json:"status"`
+	SourceCount      int    `json:"source_count"`
+	DestinationCount int    `json:"destination_count"`
 }
 
 // MarkRunStatusInput updates run status + emits an event.
