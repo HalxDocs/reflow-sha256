@@ -81,6 +81,17 @@ retryable; **recovery release-gate**.
   / unknown; checkpoint advances **only after confirmed destination outcome**;
   `Checkpoint advances only after confirmed` test.
 
+**Final reconciliation is fail-closed (tested):** `completed` requires the
+destination to positively confirm every committed batch and matching counts.
+`TestFinalReconciliationUnknownOutcomeIsNotCompleted`,
+`TestFinalReconciliationListFailureIsNotCompleted`,
+`TestFinalReconciliationCountMismatchIsNotCompleted`, and
+`TestFinalReconciliationVerifiedCompletes` cover unknown outcome, inability to
+enumerate batches, count disagreement, and the verified happy path. Failure
+paths set `status=needs-reconciliation`, `error_code=reconciliation_unverified`,
+and a reason; Reflow never falls back to `completed` when destination truth is
+unavailable.
+
 **Correctness unit tests:** batch ID determinism + sensitivity; config +
 identifier + secret-ref validation; plaintext-secret rejection; embedded URI
 password rejection; write-semantics rules; key type; `CompareKeys` numeric vs
@@ -102,12 +113,16 @@ validate`, `job plan`, `job run -y`, `job status`, `job batches`, `job
 events`, `run *`. 
 
 **Live end-to-end (real Temporal local server + real PostgreSQL 16 + memory
-destination):** `customers` 1,000 rows; `customer-backfill`; batch_size 100;
-10 batches; `source_count=1000`; `destination_count=1000`;
-`checkpoint_position=1000`; all 10 `committed`. Run status
-`needs-reconciliation` for `memory` destination **because `memory` is not
-persistent + per-batch**; not a correctness failure; honest reconciliation
-refusing `completed`. (No Snowflake.)
+destination):** `customers` 250 rows; `e2e-backfill`; batch_size 50; 5
+batches; `source_count=250`; `destination_count=250`;
+`checkpoint_position=250`; all 5 batch rows `committed`. Because the `memory`
+destination is constructed per activity and is not durable, final
+reconciliation cannot see the committed rows. The run therefore ends
+`needs-reconciliation` with `error_code=reconciliation_unverified` and
+`error_message="destination does not confirm batch committed
+(status=not_committed)"` — the honest outcome. It is **not** a data-correctness
+failure; it is Reflow refusing to claim `completed` without destination
+evidence. (No Snowflake.)
 
 **Fault-injection:** `memory.FailAfterCommitOnce`, `FailBeforeCommitOnce`;
 committed-but-lost-response; before-commit; replay; concurrent checkpoint;
