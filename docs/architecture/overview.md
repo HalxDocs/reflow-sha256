@@ -14,7 +14,7 @@ monolith.** Not microservices; split when scaling/security/ownership demands.
 | Metadata | PostgreSQL | jobs, connection metadata, runs, partitions, batches, checkpoints, audit, run events, config versions |
 | Checkpoint | PostgreSQL first; DynamoDB later | durable progress; leases (later); monotonic versioned |
 | Connectors | `internal/connectors/*` | source reads, destination writes, reconciliation; vendor SDKs isolated |
-| External data | PostgreSQL source; Snowflake dest | connector-managed; secrets by reference |
+| External data | PostgreSQL source + destination | connector-managed; secrets by reference |
 | Runtime | Kubernetes | API + workers + supporting services |
 | Delivery | Argo CD + Kargo | GitOps + promotion |
 | Catalog (later) | Dagster | asset lineage + asset scheduling; reflects Reflow execution status |
@@ -36,7 +36,7 @@ engine/          deterministic batch IDs; keyset; retry classification; checkpoi
 checkpoint/      checkpoint store; monotonic + versioned; memory impl
 connectors/      Source/Destination/CheckpointStore contracts
   postgres/      keyset PostgreSQL source
-  snowflake/     staged Snowflake destination + SQL builders
+  postgres/      keyset source + transactional destination (same package)
   memory/        test/demo + fault injection
 storage/postgres repositories + embedded migrations; checkpoint impl
 temporal/        BackfillWorkflow; activities; connector factories; client; registration
