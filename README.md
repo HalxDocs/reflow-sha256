@@ -11,8 +11,9 @@ limits, backpressure, and a complete audit trail.
 > **Status: early development. Not production-ready.** The core correctness
 > layer (deterministic batch IDs, keyset pagination, checkpointed recovery,
 > idempotent replay, reconciliation, pause/resume/cancel, audit + events) is
-> implemented and tested. The Snowflake connector is complete but **not yet
-> verified against a live Snowflake account**. See
+> implemented and tested. The PostgreSQL source **and destination** are
+> verified against a live PostgreSQL 16 instance, including a worker kill +
+> restart during a 50-batch run with no duplicate rows. See
 > [docs/build-log.md](docs/build-log.md) for exactly what is verified and
 > what is not.
 
@@ -54,16 +55,16 @@ what remains. Retries are *safe*, not magically exactly-once.
 
 ## What does the first end-to-end example do?
 
-[examples/postgres-to-snowflake](examples/postgres-to-snowflake): backfill a
-PostgreSQL `customers` table into Snowflake staging + merge, in bounded batches;
-kill a worker; restart; show the run resume without duplicate logical rows;
-show the batch timeline + reconciliation + truthful final status.
+[examples/postgres-to-postgres](examples/postgres-to-postgres): backfill a
+PostgreSQL `customers` table into a second PostgreSQL table with
+`merge_upsert`, in bounded batches; kill a worker; restart; show the run resume
+without duplicate logical rows; show the batch timeline + reconciliation +
+truthful final status.
 
 ## How do I start locally?
 
-Requirements: Go 1.26+, Docker, `git`. No cloud account needed for the local
-sample once Snowflake credentials are supplied; a no-Snowflake local demo uses
-the `memory` destination (checkpointing still real; destination in-memory).
+Requirements: Go 1.26+, Docker, `git`. **No cloud account or paid service is
+needed** — source and destination are both local PostgreSQL 16.
 
 ```bash
 git clone https://github.com/HalxDocs/reflow
@@ -75,14 +76,13 @@ make build
 
 # create + inspect a job
 ./bin/reflow init
-./bin/reflow connection add postgres --name source-db --secret-ref env://SOURCE_DB_DSN
-./bin/reflow connection add snowflake --name warehouse --secret-ref env://SNOWFLAKE_PASSWORD \
-    --account "$SNOWFLAKE_ACCOUNT" --user "$SNOWFLAKE_USER" \
-    --warehouse "$SNOWFLAKE_WAREHOUSE" --database "$SNOWFLAKE_DATABASE" --schema PUBLIC
+./bin/reflow connection add postgres --name source-db --secret-ref env://SOURCE_DB_DSN --mode dsn
+./bin/reflow connection add postgres --name dest-db   --secret-ref env://DESTINATION_DB_DSN --mode dsn
 
 ./bin/reflow job create customer-backfill \
-    --source-connection source-db --destination-connection warehouse \
-    --source-table customers --key-column id --key-type integer \
+    --source-connection source-db --destination-connection dest-db \
+    --source-table customers --destination-table customers_dest \
+    --key-column id --key-type integer \
     --merge-keys id --write-semantics merge_upsert --batch-size 1000
 
 ./bin/reflow job validate customer-backfill
@@ -106,7 +106,8 @@ requires no secrets in Git; `.env` is git-ignored.
 3. **At-least-once execution.** A batch may be delivered again after ambiguous
    failure. Retries are safe only because supported destination writes are
    **idempotent or reconcilable**: `append` + batch marker, `merge_upsert` on
-   stable business keys, staged `COPY` + deterministic merge for Snowflake.
+   stable business keys, and an atomic destination write + batch-log marker in
+   one PostgreSQL transaction.
 4. **Checkpoint advances only after confirmed destination outcome.** Order:
    read → transform → staged write → verify → advance checkpoint → mark
    committed. Uncertain outcomes go to `needs-reconciliation`, not silent
@@ -132,13 +133,14 @@ Full detail: [docs/architecture/batch-protocol.md](docs/architecture/batch-proto
   monotonic + versioned checkpoint advancement.
 - Deterministic batch IDs; safe retried attempts; no duplicate logical records
   for tested `merge_upsert` / `append` + replay modes.
-- `append`, `merge_upsert` semantics on Snowflake; `replace_partition`
+- `append` and `merge_upsert` semantics on PostgreSQL; `replace_partition`
   recognized in config, returns unsupported at runtime in v1.
 - Pause / resume / cancel; immutable run configuration snapshots; audit +
   event history; scrubbed secrets + logs; run/partition/batch correlation.
 - Backpressure + bounded concurrency; retryable vs permanent errors; exponential
   backoff + jitter; max attempts; `needs-reconciliation`.
-- PostgreSQL source reads; Snowflake destination (see status).
+- PostgreSQL source reads and transactional PostgreSQL destination writes,
+  including replay detection and `Reconcile`.
 
 **Not made**
 - **No automatic exactly-once across arbitrary external systems.** At-least-once
@@ -159,7 +161,7 @@ Full detail: [docs/architecture/batch-protocol.md](docs/architecture/batch-proto
 | Connector | Role | Status |
 |---|---|---|
 | PostgreSQL | source | keyset reader; integer + text keys; schema/permission checks; tested against PostgreSQL 16 |
-| Snowflake | destination | staged bulk `COPY` + `MERGE` upsert / append + transactional batch log + reconciliation; `append`, `merge_upsert`; **not verified against live Snowflake**; `replace_partition` unsupported |
+| PostgreSQL | destination | transactional staging + `INSERT ... ON CONFLICT` upsert or append; atomic batch-log marker; replay detection + `Reconcile`; verified live including kill/restart; `replace_partition` unsupported |
 | memory | test/demo | in-memory source + idempotent destination + fault injection |
 | DynamoDB | source/dest + checkpoint | planned (milestone 8), behind interfaces |
 | Dagster | asset integration | planned (milestone 8); Reflow owns execution status, Dagster reflects it |
@@ -202,8 +204,11 @@ make test-temporal     # Temporal test-suite (in-process; local server for e2e)
 
 **Release gate:** `TestCriticalUncertaintyNoDuplicateLogicalData` simulates a
 destination write that succeeds while the worker loses the response; proves
-retry creates no duplicate logical data; proves truthful final status. Full
-fault-injection + recovery scenarios in [docs/development/testing.md](docs/development/testing.md).
+retry creates no duplicate logical data; proves truthful final status. The
+PostgreSQL destination also has live replay + reconciliation tests, and a
+50-batch worker kill/restart run completed at exactly 250 rows. Full
+fault-injection + recovery scenarios in
+[docs/development/testing.md](docs/development/testing.md).
 
 ## Contributing
 
