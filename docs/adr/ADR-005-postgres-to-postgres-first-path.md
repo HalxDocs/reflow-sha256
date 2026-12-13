@@ -31,7 +31,8 @@ PostgreSQL destination:
   batch is either fully applied and marked, or not visible at all;
 - replay is detected by `batch_id` before writing and reported as `duplicate`;
 - `Reconcile` reads the marker + destination count;
-- `replace_partition` is recognized but returns `ErrUnsupported` in v1.
+- `replace_partition` deletes the staged batch's partition values and inserts
+  the batch in the same transaction.
 
 **Memory** connector remains for tests/demos. DynamoDB + Dagster later.
 
