@@ -136,7 +136,8 @@ jobs:
           context: .
           file: deployments/docker/Dockerfile
           push: true
-          tags: ghcr.io/HalxDocs/reflow:${{ github.ref_name }}
+          tags: "ghcr.io/HalxDocs/reflow:${{ github.ref_name }}"
           provenance: true
           sbom: true
-          build-args: { VERSION: ${{ github.ref_name }} }
+          build-args: |
+            VERSION=${{ github.ref_name }}
