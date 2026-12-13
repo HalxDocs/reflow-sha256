@@ -6,6 +6,9 @@ minor versions may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- GitHub-ready README with badges, architecture diagram, and real terminal
+  screenshots of the backfill, race-test, and worker-recovery runs
+  (`docs/assets/`).
 - Scripted end-to-end check (`scripts/e2e-postgres.sh`, `make e2e-postgres`):
   live PostgreSQL→PostgreSQL smoke test including a worker kill/restart
   recovery run; also wired as a CI job gating tagged releases.
