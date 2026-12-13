@@ -120,9 +120,7 @@ REFLOW_PROJECT_ID=default
 
 # Connection secrets (referenced from connections as env://NAME, not read here)
 SOURCE_DB_DSN=
-SNOWFLAKE_PASSWORD=
-SNOWFLAKE_ACCOUNT=
-SNOWFLAKE_USER=
+DESTINATION_DB_DSN=
 `)
 			if migrate {
 				if err := runMigrations(ctx(cmd)); err != nil {
@@ -172,28 +170,9 @@ SNOWFLAKE_USER=
 				if v, _ := cmd.Flags().GetString("sslmode"); v != "" {
 					cfg["sslmode"] = v
 				}
-			case "snowflake":
-				if v, _ := cmd.Flags().GetString("account"); v != "" {
-					cfg["account"] = v
-				}
-				if v, _ := cmd.Flags().GetString("user"); v != "" {
-					cfg["user"] = v
-				}
-				if v, _ := cmd.Flags().GetString("role"); v != "" {
-					cfg["role"] = v
-				}
-				if v, _ := cmd.Flags().GetString("warehouse"); v != "" {
-					cfg["warehouse"] = v
-				}
-				if v, _ := cmd.Flags().GetString("database"); v != "" {
-					cfg["database"] = v
-				}
-				if v, _ := cmd.Flags().GetString("schema"); v != "" {
-					cfg["schema"] = v
-				}
 			case "memory":
 			default:
-				return usageErr("kind must be postgres|snowflake (memory for tests)")
+				return usageErr("kind must be postgres (memory for tests)")
 			}
 
 			body := api.CreateConnectionRequest{Name: name, Kind: kind, SecretRef: secretRef, Config: cfg, ProjectID: projectID}
@@ -214,10 +193,6 @@ SNOWFLAKE_USER=
 	connAdd.Flags().String("database", "", "database name")
 	connAdd.Flags().String("schema", "", "schema name")
 	connAdd.Flags().String("sslmode", "", "postgres sslmode")
-	// snowflake
-	connAdd.Flags().String("account", "", "snowflake account identifier")
-	connAdd.Flags().String("role", "", "snowflake role")
-	connAdd.Flags().String("warehouse", "", "snowflake warehouse")
 
 	connList := &cobra.Command{
 		Use:   "list",
@@ -284,7 +259,7 @@ SNOWFLAKE_USER=
 			if endKey != "" {
 				cfg.Source.EndKey = &endKey
 			}
-			cfg.Destination.Kind = "snowflake"
+			cfg.Destination.Kind = "postgres"
 			cfg.Destination.Database = destDatabase
 			cfg.Destination.Schema = destSchema
 			cfg.Destination.Table = destTable
@@ -311,7 +286,7 @@ SNOWFLAKE_USER=
 		},
 	}
 	jobCreate.Flags().String("source-connection", "", "source connection name/id (postgres)")
-	jobCreate.Flags().String("destination-connection", "", "destination connection name/id (snowflake)")
+	jobCreate.Flags().String("destination-connection", "", "destination connection name/id (postgres)")
 	jobCreate.Flags().String("source-schema", "public", "source schema")
 	jobCreate.Flags().String("source-table", "", "source table (required)")
 	jobCreate.Flags().String("key-column", "id", "stable ordering key column")
