@@ -17,7 +17,6 @@ import (
 	"github.com/HalxDocs/reflow/internal/connectors"
 	memoryconn "github.com/HalxDocs/reflow/internal/connectors/memory"
 	postgresconn "github.com/HalxDocs/reflow/internal/connectors/postgres"
-	snowflakeconn "github.com/HalxDocs/reflow/internal/connectors/snowflake"
 	"github.com/HalxDocs/reflow/internal/engine"
 	"github.com/HalxDocs/reflow/internal/jobs"
 	"github.com/HalxDocs/reflow/internal/observability"
@@ -271,45 +270,21 @@ func DefaultSourceFactory(sec secrets.Resolver) SourceFactory {
 	}
 }
 
-// DefaultDestinationFactory returns a factory supporting kind=snowflake|memory.
+// DefaultDestinationFactory returns a factory supporting kind=postgres|memory.
 func DefaultDestinationFactory(sec secrets.Resolver) DestinationFactory {
 	return func(ctx context.Context, conn ConnectionSnapshot, spec connectors.WriteSpec) (connectors.Destination, error) {
 		switch conn.Kind {
-		case "", jobs.ConnectionKindSnowflake:
-			cfg := conn.Config
-			if cfg == nil {
-				cfg = map[string]any{}
-			}
-			sfCfg := snowflakeconn.ConnectionConfig{
-				Account:   stringVal(cfg, "account"),
-				User:      stringVal(cfg, "user"),
-				Role:      stringVal(cfg, "role"),
-				Warehouse: stringVal(cfg, "warehouse"),
-				Database:  spec.Database,
-				Schema:    spec.Schema,
-			}
-			if sfCfg.Database == "" {
-				sfCfg.Database = stringVal(cfg, "database")
-			}
-			if sfCfg.Schema == "" {
-				sfCfg.Schema = stringVal(cfg, "schema")
-			}
-			if conn.SecretRef == "" {
-				return nil, fmt.Errorf("snowflake connection %q: secret_ref required (resolves to password); never inline", conn.ID)
-			}
-			if sec == nil {
-				return nil, fmt.Errorf("snowflake connection %q: secrets resolver not configured", conn.ID)
-			}
-			password, err := sec.Resolve(ctx, conn.SecretRef)
+		case "", jobs.ConnectionKindPostgres:
+			dsn, err := BuildPostgresDSN(ctx, conn, sec)
 			if err != nil {
-				return nil, fmt.Errorf("snowflake connection %q: resolve secret_ref: %w", conn.ID, err)
+				return nil, err
 			}
-			return snowflakeconn.Open(ctx, sfCfg, password, spec)
+			return postgresconn.OpenDestination(ctx, dsn, spec)
 		case jobs.ConnectionKindMemory:
 			return memoryconn.NewDestination(spec.WriteSemantics, spec.MergeKeys), nil
 		default:
 			return nil, sdktemporal.NewNonRetryableApplicationError(
-				fmt.Sprintf("unsupported destination kind %q (v1: snowflake)", conn.Kind), ErrTypeUnsupported, nil)
+				fmt.Sprintf("unsupported destination kind %q (v1: postgres)", conn.Kind), ErrTypeUnsupported, nil)
 		}
 	}
 }
