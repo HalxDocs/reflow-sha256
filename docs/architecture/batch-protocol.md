@@ -43,8 +43,8 @@ key / range label).
 5. **Commit / merge** keyed on `batch_id` + stable business keys; repeated
    attempts don't create duplicate logical records. Semantics:
    `append` (+ batch marker dedup), `merge_upsert`, `replace_partition`.
-   Snowflake v1: `append`, `merge_upsert`; staged `COPY` + `MERGE`;
-   transactional `REFLOW_BATCH_LOG`.
+   PostgreSQL v1: `append`, `merge_upsert`; temporary staging table +
+   `COPY` + `INSERT ... ON CONFLICT`; transactional `_reflow_batch_log`.
 6. **Verify** destination outcome: `verified`, query/load IDs, batch marker,
    source vs destination counts / keys where supported.
 7. **Only after confirmed destination outcome**, `Advance` checkpoint +
