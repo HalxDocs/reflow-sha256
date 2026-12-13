@@ -1,9 +1,11 @@
 package postgres
 
 import (
+	"context"
 	"testing"
 
 	"github.com/HalxDocs/reflow/internal/connectors"
+	"github.com/HalxDocs/reflow/internal/connectors/contracttest"
 	"github.com/HalxDocs/reflow/internal/jobs"
 )
 
@@ -333,4 +335,25 @@ func TestDestinationReplacePartitionRequiresColumnInBatch(t *testing.T) {
 	if _, err := d.WriteBatch(t.Context(), b, b.ID); err == nil {
 		t.Fatal("expected error when partition_column is absent from the written columns")
 	}
+}
+
+func TestDestinationContract(t *testing.T) {
+	contracttest.ContractTestDestination(t, func(t *testing.T) contracttest.DestinationFixture {
+		d, table := destFixture(t)
+		return contracttest.DestinationFixture{
+			Destination: d,
+			Batch: func() connectors.Batch {
+				return batchOf("contract-1",
+					connectors.Record{"id": int64(1), "name": "one"},
+					connectors.Record{"id": int64(2), "name": "two"},
+				)
+			},
+			RowCount: func(ctx context.Context) (int, error) {
+				var n int
+				err := d.pool.QueryRow(ctx, `SELECT count(*) FROM `+QuoteIdent(table)).Scan(&n)
+				return n, err
+			},
+			Cleanup: func() {},
+		}
+	})
 }
