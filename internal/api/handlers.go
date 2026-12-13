@@ -181,7 +181,7 @@ func (s *Server) createJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dstConn, err := s.resolveConnection(r.Context(), projectID, firstNonEmpty(req.DestinationConnectionID, req.DestinationConnectionName),
-		jobs.ConnectionKindSnowflake, jobs.ConnectionKindMemory)
+		jobs.ConnectionKindPostgres, jobs.ConnectionKindMemory)
 	if err != nil {
 		writeError(w, r, 422, "validation", "destination connection: "+observability.SafeError(err))
 		return
@@ -230,7 +230,7 @@ func destKindOf(k string) string {
 	if k == jobs.ConnectionKindMemory {
 		return jobs.ConnectionKindMemory
 	}
-	return jobs.ConnectionKindSnowflake
+	return jobs.ConnectionKindPostgres
 }
 
 func firstNonEmpty(vals ...string) string {
