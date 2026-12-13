@@ -237,6 +237,7 @@ DESTINATION_DB_DSN=
 			destSchema, _ := f.GetString("destination-schema")
 			destDatabase, _ := f.GetString("destination-database")
 			mergeKeys, _ := f.GetStringSlice("merge-keys")
+			partitionColumn, _ := f.GetString("partition-column")
 			writeSemantics, _ := f.GetString("write-semantics")
 			consistency, _ := f.GetString("consistency-model")
 			batchSize, _ := f.GetInt("batch-size")
@@ -264,6 +265,7 @@ DESTINATION_DB_DSN=
 			cfg.Destination.Schema = destSchema
 			cfg.Destination.Table = destTable
 			cfg.Destination.MergeKeys = mergeKeys
+			cfg.Destination.PartitionColumn = partitionColumn
 			cfg.BatchSize = batchSize
 			cfg.Concurrency = concurrency
 			cfg.MaxAttempts = maxAttempts
@@ -298,6 +300,7 @@ DESTINATION_DB_DSN=
 	jobCreate.Flags().String("destination-schema", "", "destination schema")
 	jobCreate.Flags().String("destination-table", "", "destination table (default: source table name)")
 	jobCreate.Flags().StringSlice("merge-keys", nil, "business key columns for merge_upsert")
+	jobCreate.Flags().String("partition-column", "", "partition column for replace_partition")
 	jobCreate.Flags().String("write-semantics", jobs.WriteSemanticsMergeUpsert, "append|merge_upsert|replace_partition")
 	jobCreate.Flags().String("consistency-model", jobs.ConsistencyImmutableRange, "snapshot|high_water_mark|immutable_range")
 	jobCreate.Flags().Int("batch-size", 1000, "records per bounded batch")
