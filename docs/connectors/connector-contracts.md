@@ -2,7 +2,7 @@
 
 Connectors are isolated behind narrow interfaces; vendor SDKs don't leak into
 business logic. Connector authors implement + prove the contract with shared
-**contract tests**. First connectors: PostgreSQL source; Snowflake destination.
+**contract tests**. First connectors: PostgreSQL source + destination.
 
 ## `Source`
 
@@ -50,9 +50,9 @@ type Destination interface {
   Never silently weaken semantics.
 - **`WriteBatch`:** apply one bounded batch; `idempotencyKey` = deterministic
   `batch_id`. Retried attempts must not duplicate logical records in supported
-  modes. Prefer bulk/staged loads over row-by-row (Snowflake `COPY INTO`;
-  staging; `MERGE`; deterministic batch ID; dedup `QUALIFY ROW_NUMBER` for
-  duplicate merge keys in a batch). Return `ErrUncertain` when commit status
+  modes. Prefer bulk/staged loads over row-by-row (PostgreSQL temporary
+  staging table + `COPY` + `ON CONFLICT`; deterministic batch ID; the target
+  write and batch marker commit in one transaction). Return `ErrUncertain` when commit status
   can't be determined; return `WriteResult{verified, destination_count,
   source_count, load_id, query_id, duplicate}`; verify counts / query ids /
   batch markers where possible. `DestinationCount`. 
