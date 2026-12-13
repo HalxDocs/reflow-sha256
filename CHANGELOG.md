@@ -6,6 +6,12 @@ minor versions may include breaking changes.
 ## [Unreleased]
 
 ### Added
+- Scripted end-to-end check (`scripts/e2e-postgres.sh`, `make e2e-postgres`):
+  live PostgreSQL→PostgreSQL smoke test including a worker kill/restart
+  recovery run; also wired as a CI job gating tagged releases.
+- Documentation index, local-development guide, PostgreSQL destination and
+  error-model docs; expanded unit coverage for config, auth, runs, checkpoint,
+  API client, and connector helpers.
 - Transactional PostgreSQL destination: temporary staging table, binary `COPY`,
   `INSERT ... ON CONFLICT` upsert, `append`, and `replace_partition`, with the
   target write and `_reflow_batch_log` marker in one transaction.
