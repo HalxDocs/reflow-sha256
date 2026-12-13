@@ -211,6 +211,21 @@ PostgreSQL destination also has live replay + reconciliation tests, and a
 fault-injection + recovery scenarios in
 [docs/development/testing.md](docs/development/testing.md).
 
+## Documentation
+
+Full documentation index: [docs/README.md](docs/README.md). Highlights:
+
+- [Architecture](docs/architecture) — batch protocol, data model, checkpoint
+  protocol, error model.
+- [Connectors](docs/connectors) — contracts, PostgreSQL destination, how to
+  write a connector.
+- [Operations](docs/operations) — configuration, runbooks, troubleshooting.
+- [Local development](docs/development/local-development.md) and
+  [testing](docs/development/testing.md).
+- [Threat model](docs/security/threat-model.md),
+  [release checklist](docs/release-checklist.md),
+  [changelog](CHANGELOG.md), [build log](docs/build-log.md).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Architecture Decision Records in
