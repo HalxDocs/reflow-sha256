@@ -13,7 +13,7 @@ services:
       - "5432:5432"
     volumes:
       - reflow-pg-data:/var/lib/postgresql/data
-      - ./examples/postgres-to-snowflake/sample.sql:/docker-entrypoint-initdb.d/sample.sql:ro
+      - ./examples/postgres-to-postgres/sample.sql:/docker-entrypoint-initdb.d/sample.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d reflow"]
       interval: 5s
@@ -54,13 +54,7 @@ services:
       REFLOW_AUTO_MIGRATE: "true"
       # Connection secrets referenced as env://NAME by connections:
       SOURCE_DB_DSN: ${SOURCE_DB_DSN:-postgres://postgres:postgres@postgres:5432/reflow?sslmode=disable}
-      SNOWFLAKE_PASSWORD: ${SNOWFLAKE_PASSWORD:-}
-      SNOWFLAKE_ACCOUNT: ${SNOWFLAKE_ACCOUNT:-}
-      SNOWFLAKE_USER: ${SNOWFLAKE_USER:-}
-      SNOWFLAKE_WAREHOUSE: ${SNOWFLAKE_WAREHOUSE:-}
-      SNOWFLAKE_DATABASE: ${SNOWFLAKE_DATABASE:-}
-      SNOWFLAKE_SCHEMA: ${SNOWFLAKE_SCHEMA:-PUBLIC}
-      SNOWFLAKE_ROLE: ${SNOWFLAKE_ROLE:-}
+      DESTINATION_DB_DSN: ${DESTINATION_DB_DSN:-postgres://postgres:postgres@postgres:5432/reflow?sslmode=disable}
     depends_on:
       postgres: { condition: service_healthy }
       temporal: { condition: service_started }
@@ -81,13 +75,7 @@ services:
       REFLOW_PROJECT_ID: default
       REFLOW_AUTO_MIGRATE: "true"
       SOURCE_DB_DSN: ${SOURCE_DB_DSN:-postgres://postgres:postgres@postgres:5432/reflow?sslmode=disable}
-      SNOWFLAKE_PASSWORD: ${SNOWFLAKE_PASSWORD:-}
-      SNOWFLAKE_ACCOUNT: ${SNOWFLAKE_ACCOUNT:-}
-      SNOWFLAKE_USER: ${SNOWFLAKE_USER:-}
-      SNOWFLAKE_WAREHOUSE: ${SNOWFLAKE_WAREHOUSE:-}
-      SNOWFLAKE_DATABASE: ${SNOWFLAKE_DATABASE:-}
-      SNOWFLAKE_SCHEMA: ${SNOWFLAKE_SCHEMA:-PUBLIC}
-      SNOWFLAKE_ROLE: ${SNOWFLAKE_ROLE:-}
+      DESTINATION_DB_DSN: ${DESTINATION_DB_DSN:-postgres://postgres:postgres@postgres:5432/reflow?sslmode=disable}
     depends_on:
       postgres: { condition: service_healthy }
       temporal: { condition: service_started }
