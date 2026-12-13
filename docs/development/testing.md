@@ -24,11 +24,14 @@ make test-postgres   # TEST_POSTGRES_DSN=... go test ./... -tags=integration? no
 make test-temporal   # Temporal testsuite; local server e2e separate
 make vet
 make lint            # golangci-lint if installed
-make fuzz-batchid    # optional
+make e2e-postgres    # scripted live smoke + worker kill/restart recovery
 ```
 
 Live PostgreSQL: `TEST_POSTGRES_DSN=postgres://...` enables both the source
-and destination integration tests. Live Temporal local:
+and destination integration tests. The scripted end-to-end check
+(`scripts/e2e-postgres.sh`) additionally proves the real API + worker +
+Temporal path, including killing and restarting the worker mid-run; it runs
+in CI as the `e2e` job. Live Temporal local:
 `temporal server start-dev`. Don't run
 fault-injection against production. Leave records / logs / test data as found;
 tests create + drop scratch + unique IDs.
