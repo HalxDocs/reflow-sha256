@@ -37,7 +37,7 @@ messages. **No secrets in commits.** `.env` git-ignored.
 ## Architecture Decision Records
 
 ADR-001 Temporal · ADR-002 Dagster optional · ADR-003 PostgreSQL · ADR-004
-at-least-once + idempotency + reconciliation · ADR-005 PostgreSQL→Snowflake ·
+at-least-once + idempotency + reconciliation · ADR-005 PostgreSQL→PostgreSQL ·
 ADR-006 Kubernetes + Compose · ADR-007 Argo CD + Kargo.
 
 ## Good first issues
