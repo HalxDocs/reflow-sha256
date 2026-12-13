@@ -372,6 +372,17 @@ func (d *Destination) WriteBatch(ctx context.Context, batch connectors.Batch, id
 	stagingName := "REFLOW_STAGE_" + strings.ToUpper(hash)
 	fileName := "reflow_" + hash + ".csv"
 
+	// Pin one pooled connection for the whole batch. Snowflake temporary
+	// tables, table stages (PUT/COPY), transactions, and LAST_QUERY_ID() are
+	// all session-scoped; issuing them through *sql.DB may use a different
+	// session for each statement. A dedicated *sql.Conn is the only way to
+	// make this sequence correct.
+	conn, err := d.db.Conn(ctx)
+	if err != nil {
+		return connectors.WriteResult{}, fmt.Errorf("snowflake: acquire session: %w", err)
+	}
+	defer conn.Close()
+
 	// --- Write local CSV -----------------------------------------------------
 	tmpDir, err := os.MkdirTemp(d.tmpDir, "reflow-batch-*")
 	if err != nil {
@@ -424,13 +435,13 @@ func (d *Destination) WriteBatch(ctx context.Context, batch connectors.Batch, id
 	if err != nil {
 		return connectors.WriteResult{}, err
 	}
-	if _, err := d.db.ExecContext(ctx, stagingSQL); err != nil {
+	if _, err := conn.ExecContext(ctx, stagingSQL); err != nil {
 		return connectors.WriteResult{}, fmt.Errorf("snowflake: create staging table: %w", err)
 	}
 
 	// PUT to table-internal stage (@%staging).
 	putSQL := fmt.Sprintf("PUT file://%s @%%%s AUTO_COMPRESS=FALSE OVERWRITE=TRUE", csvPath, QuoteIdent(stagingName))
-	if _, err := d.db.ExecContext(ctx, putSQL); err != nil {
+	if _, err := conn.ExecContext(ctx, putSQL); err != nil {
 		return connectors.WriteResult{}, fmt.Errorf("snowflake: PUT staged file: %w", err)
 	}
 
@@ -438,10 +449,10 @@ func (d *Destination) WriteBatch(ctx context.Context, batch connectors.Batch, id
 	if err != nil {
 		return connectors.WriteResult{}, err
 	}
-	if _, err := d.db.ExecContext(ctx, copySQL); err != nil {
+	if _, err := conn.ExecContext(ctx, copySQL); err != nil {
 		return connectors.WriteResult{}, fmt.Errorf("snowflake: COPY INTO staging: %w", err)
 	}
-	loadID := queryLastID(ctx, d.db)
+	loadID := queryLastID(ctx, conn)
 
 	// --- Transactional apply + batch-log marker -------------------------------
 	var applySQL string
@@ -454,21 +465,22 @@ func (d *Destination) WriteBatch(ctx context.Context, batch connectors.Batch, id
 		return connectors.WriteResult{}, err
 	}
 
-	if _, err := d.db.ExecContext(ctx, "BEGIN"); err != nil {
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
 		return connectors.WriteResult{}, fmt.Errorf("snowflake: begin transaction: %w", err)
 	}
-	rollback := func() { _, _ = d.db.ExecContext(context.Background(), "ROLLBACK") }
+	// Rollback is a no-op after a successful Commit.
+	defer func() { _ = tx.Rollback() }()
 
-	if _, err := d.db.ExecContext(ctx, applySQL); err != nil {
-		rollback()
+	if _, err := tx.ExecContext(ctx, applySQL); err != nil {
 		return connectors.WriteResult{}, fmt.Errorf("snowflake: apply batch to target: %w", err)
 	}
-	queryID := queryLastID(ctx, d.db)
+	queryID := queryLastID(ctx, tx)
 
 	insertLog := BuildInsertBatchLogSQL(logSchema)
 	destCount := len(batch.Records)
-	if _, err := d.db.ExecContext(ctx, insertLog, batchID, batch.RunID, batch.PartitionID, batch.SourceCount, destCount, loadID, queryID); err != nil {
-		rollback()
+	if _, err := tx.ExecContext(ctx, insertLog, batchID, batch.RunID, batch.PartitionID, batch.SourceCount, destCount, loadID, queryID); err != nil {
+		_ = tx.Rollback()
 		// A concurrent worker may have committed this batch; check replay.
 		if recon, rerr := d.Reconcile(ctx, batchID); rerr == nil && recon.Committed {
 			return connectors.WriteResult{
@@ -484,8 +496,7 @@ func (d *Destination) WriteBatch(ctx context.Context, batch connectors.Batch, id
 		return connectors.WriteResult{}, fmt.Errorf("snowflake: record batch marker: %w", err)
 	}
 
-	if _, err := d.db.ExecContext(ctx, "COMMIT"); err != nil {
-		rollback()
+	if err := tx.Commit(); err != nil {
 		return connectors.WriteResult{}, fmt.Errorf("%w: commit response lost; reconciliation required: %v", connectors.ErrUncertain, err)
 	}
 
@@ -499,9 +510,16 @@ func (d *Destination) WriteBatch(ctx context.Context, batch connectors.Batch, id
 	}, nil
 }
 
-func queryLastID(ctx context.Context, db *sql.DB) string {
+// queryRower is satisfied by both *sql.Conn and *sql.Tx. Passing the session
+// explicitly keeps LAST_QUERY_ID() on the same Snowflake session as the
+// statement it is reporting on.
+type queryRower interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+func queryLastID(ctx context.Context, q queryRower) string {
 	var id string
-	if err := db.QueryRowContext(ctx, "SELECT LAST_QUERY_ID()").Scan(&id); err != nil {
+	if err := q.QueryRowContext(ctx, "SELECT LAST_QUERY_ID()").Scan(&id); err != nil {
 		return ""
 	}
 	return id
