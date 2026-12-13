@@ -45,8 +45,9 @@ migration + backward-compatible workflow checks; ops diagnosis from CLI/API.
 
 ## Connector contract test suite
 
-`docs/connectors/connector-contracts.md`. Run `ContractTestDestination(t,
-factory)`. `memory` runs; PostgreSQL runs when `TEST_POSTGRES_DSN` is set.
+`docs/connectors/connector-contracts.md`. Run
+`contracttest.ContractTestDestination(t, newFixture)`.
+`memory` always runs; PostgreSQL runs when `TEST_POSTGRES_DSN` is set.
 
 ## What we verified in this environment
 
