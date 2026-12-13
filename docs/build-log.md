@@ -69,13 +69,14 @@ TEST_POSTGRES_DSN=postgres://postgres:postgres@localhost:5433/reflow_e2e?sslmode
   validation; plan key existence + type + readability; empty + partial pages.
 
 **PostgreSQL destination (live, new):**
-- `validateWriteSpec` rejects unsafe identifiers, missing merge keys, unknown
-  semantics, and `replace_partition` (`ErrUnsupported`);
+- `validateWriteSpec` rejects unsafe identifiers, missing merge keys,
+  `replace_partition` without a partition column, and unknown semantics;
 - `Validate` checks connectivity, target readability, and requested columns;
 - `Prepare` creates `_reflow_batch_log` idempotently;
 - `WriteBatch` in one transaction: `CREATE TEMP TABLE ... (LIKE target)`,
-  `COPY` into staging, `INSERT ... ON CONFLICT` upsert or `INSERT` append,
-  then the batch marker; commit is atomic;
+  `COPY` into staging, `INSERT ... ON CONFLICT` upsert, `INSERT` append, or
+  `DELETE` + `INSERT` for `replace_partition`, then the batch marker; commit
+  is atomic;
 - replay of the same `batch_id` is detected and returns
   `Duplicate=true` without writing again (both `merge_upsert` and `append`);
 - `merge_upsert` updates an existing business key instead of duplicating it;
@@ -161,9 +162,10 @@ list; connector + contributing; runbooks; testing; ADRs; architecture; API
   destination in v1; DuckDB / ClickHouse / Snowflake are not shipped. A new
   destination must implement the connector contract + live tests before it is
   claimed.
-- **No live `replace_partition`.** Config accepts; runtime returns
-  `ErrUnsupported`. No `DynamoDB`, no `Dagster`, no web UI, no multi-tenancy
-  RBAC/SSO, no hosted control plane, no webhook/notification, no CDC.
+- **`replace_partition` is implemented and tested for PostgreSQL only.** The
+  memory test connector rejects it. No `DynamoDB`, no `Dagster`, no web UI, no
+  multi-tenancy RBAC/SSO, no hosted control plane, no webhook/notification,
+  no CDC.
 - **Concurrency:** v1 processes partitions sequentially; per-job /
   per-connector / per-destination caps + backpressure scaffolded + documented;
   no multi-worker lease takeover tested live; `partitions.lease_*` reserved;
