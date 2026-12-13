@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/HalxDocs/reflow/internal/connectors"
@@ -108,5 +109,14 @@ func TestFaultInjectionCommittedButResponseLost(t *testing.T) {
 	}
 	if d.MergedCount() != 1 {
 		t.Fatalf("duplicate after retry; merged=%d", d.MergedCount())
+	}
+}
+
+func TestDestinationReplacePartitionIsExplicitlyUnsupported(t *testing.T) {
+	d := NewDestination("replace_partition", nil)
+	b := connectors.Batch{ID: "b1", Records: []connectors.Record{{"id": 1}}}
+	_, err := d.WriteBatch(t.Context(), b, "b1")
+	if !errors.Is(err, connectors.ErrUnsupported) {
+		t.Fatalf("err = %v, want ErrUnsupported", err)
 	}
 }

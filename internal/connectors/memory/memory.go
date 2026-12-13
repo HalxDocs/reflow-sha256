@@ -94,7 +94,8 @@ func (s *Source) Close(context.Context) error { return nil }
 type Destination struct {
 	mu sync.Mutex
 
-	// WriteSemantics: append | merge_upsert | replace_partition(unsupported)
+	// WriteSemantics: append | merge_upsert. replace_partition is not
+	// implemented here; the memory connector is for tests/demos only.
 	WriteSemantics string
 	MergeKeys      []string
 
@@ -150,6 +151,11 @@ func (d *Destination) WriteBatch(_ context.Context, batch connectors.Batch, idem
 	batchID := idempotencyKey
 	if batchID == "" {
 		batchID = batch.ID
+	}
+
+	if d.WriteSemantics == "replace_partition" {
+		return connectors.WriteResult{}, fmt.Errorf(
+			"%w: memory destination does not implement replace_partition", connectors.ErrUnsupported)
 	}
 
 	// Replayed attempt for an already committed batch.
