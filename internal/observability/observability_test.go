@@ -15,7 +15,7 @@ func TestRedactSecrets(t *testing.T) {
 		"Authorization: Bearer abcdefgh123456",
 		"bearer abcdefgh123456",
 		"postgres://user:supersecret@host/db",
-		"snowflake://user:pass@acct/db",
+		"postgres://user:pass@db.example/reflow",
 		"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFEMSgsaI",
 		"<secret-redacted>",
 		"password = \"quoted secret\"",
