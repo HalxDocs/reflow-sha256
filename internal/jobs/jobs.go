@@ -14,13 +14,12 @@ import (
 	"github.com/HalxDocs/reflow/internal/connectors"
 )
 
-// Connection kinds supported. v1 ships PostgreSQL source + Snowflake
-// destination; "memory" exists for tests + local demos.
+// Connection kinds supported. v1 ships PostgreSQL source + destination;
+// "memory" exists for tests + local demos.
 const (
-	ConnectionKindPostgres  = "postgres"
-	ConnectionKindSnowflake = "snowflake"
-	ConnectionKindDynamoDB  = "dynamodb" // reserved; connector not implemented in v1
-	ConnectionKindMemory    = "memory"   // test/demo
+	ConnectionKindPostgres = "postgres"
+	ConnectionKindDynamoDB = "dynamodb" // reserved; connector not implemented in v1
+	ConnectionKindMemory   = "memory"   // test/demo
 )
 
 // Connection holds non-secret connection metadata. Credentials live in a
@@ -89,7 +88,7 @@ type SourceConfig struct {
 	EndKey    *string            `json:"end_key,omitempty"`
 }
 
-// DestinationConfig describes the destination. v1 destination kind: snowflake.
+// DestinationConfig describes the destination. v1 destination kind: postgres.
 type DestinationConfig struct {
 	Kind            string   `json:"kind"`
 	Database        string   `json:"database,omitempty"`
@@ -108,7 +107,7 @@ func DefaultJobConfig() JobConfig {
 			KeyType:   connectors.KeyTypeInteger,
 			KeyColumn: "id",
 		},
-		Destination:        DestinationConfig{Kind: ConnectionKindSnowflake},
+		Destination:        DestinationConfig{Kind: ConnectionKindPostgres},
 		BatchSize:          1000,
 		Concurrency:        1,
 		CheckpointStrategy: "keyset",
@@ -207,10 +206,10 @@ func (c JobConfig) Validate() error {
 	// Destination
 	dst := c.Destination
 	if dst.Kind == "" {
-		dst.Kind = ConnectionKindSnowflake
+		dst.Kind = ConnectionKindPostgres
 	}
-	if dst.Kind != ConnectionKindSnowflake && dst.Kind != ConnectionKindMemory {
-		errs = append(errs, fmt.Sprintf("unsupported destination kind %q (v1: snowflake)", dst.Kind))
+	if dst.Kind != ConnectionKindPostgres && dst.Kind != ConnectionKindMemory {
+		errs = append(errs, fmt.Sprintf("unsupported destination kind %q (v1: postgres)", dst.Kind))
 	}
 	if err := ValidateIdentifier("destination.schema", dst.Schema, false); err != nil {
 		errs = append(errs, err.Error())
@@ -258,7 +257,7 @@ func (c Connection) Validate() error {
 		errs = append(errs, "name is too long")
 	}
 	switch c.Kind {
-	case ConnectionKindPostgres, ConnectionKindSnowflake, ConnectionKindDynamoDB, ConnectionKindMemory:
+	case ConnectionKindPostgres, ConnectionKindDynamoDB, ConnectionKindMemory:
 	default:
 		errs = append(errs, fmt.Sprintf("unsupported kind %q", c.Kind))
 	}
