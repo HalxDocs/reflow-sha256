@@ -77,6 +77,35 @@ jobs:
           docker build -f deployments/docker/Dockerfile -t reflow:ci .
           (command -v trivy && trivy image reflow:ci) || echo "trivy not installed; image scan recommended"
 
+  e2e:
+    name: e2e (postgres smoke + worker recovery)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: reflow
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d reflow"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      temporal:
+        image: temporalio/temporal
+        command: server start-dev --ip 0.0.0.0
+        ports: ["7233:7233"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache: true
+      - name: scripted end-to-end + kill/restart recovery
+        run: bash scripts/e2e-postgres.sh
+
   helm:
     name: helm chart
     runs-on: ubuntu-latest
@@ -89,7 +118,7 @@ jobs:
   release:
     name: publish immutable image
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, build, lint, helm]
+    needs: [test, build, lint, helm, e2e]
     runs-on: ubuntu-latest
     permissions:
       contents: read
