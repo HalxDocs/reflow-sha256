@@ -1,3 +1,8 @@
+> **Revision (2026-12-13):** the original plan selected Snowflake as the first
+> destination. It has been replaced by PostgreSQL so the full correctness and
+> recovery gate can be verified locally for $0. Snowflake-specific notes below
+> are retained only as historical context.
+
 # Reflow — Structured Build Plan
 
 > **Source:** *Reflow Project Architecture and Integration Plan* v1.0 (December 2026), 15-page PDF.
@@ -12,8 +17,8 @@
 **Reflow** is an open-source, self-hostable data-operations platform. Its promise: *every long-running data backfill, migration, or recovery job is observable, recoverable, and safe to run again.* It coordinates bounded batch work, tracks durable per-batch progress and checkpoints, applies retry / rate-limit / backpressure policy, makes retries idempotent where the connector allows it, reconciles uncertain outcomes, and leaves an audit trail of what completed, what failed, and what remains. It **composes** Temporal + Kubernetes + GitOps + a warehouse + a database; it **replaces none** of them.
 
 - **Language:** Go (API, CLI, workers, connector SDK, tooling)
-- **First vertical slice:** `Go CLI/API → PostgreSQL source → Temporal workflow → Go worker → Snowflake staging/merge → PostgreSQL run metadata/checkpoint → crash-and-retry test`
-- **First connector pair:** PostgreSQL → Snowflake, one excellent backfill, proven correctness + restartability + operational visibility
+- **First vertical slice:** `Go CLI/API → PostgreSQL source → Temporal workflow → Go worker → PostgreSQL transactional destination → PostgreSQL run metadata/checkpoint → crash-and-retry test`
+- **First connector pair:** PostgreSQL → PostgreSQL, one excellent backfill, proven correctness + restartability + operational visibility
 - **Shape:** modular monolith; CLI-first; separate API / worker / CLI binaries sharing Go modules; Kubernetes deployment; Docker Compose local quickstart; Helm chart; Argo CD + Kargo examples. Dashboard + hosted offering later.
 
 ---
@@ -22,7 +27,7 @@
 
 ### MVP scope
 - Create, validate, plan, start, pause, resume, cancel, inspect backfill jobs.
-- Read from **PostgreSQL**, write to **Snowflake**, bounded batches.
+- Read from **PostgreSQL**, write to a second **PostgreSQL** table, bounded batches.
 - Track job configuration, run status, batch outcomes, checkpoints, audit events, config versions.
 - **Temporal** for durable orchestration, retry policies, timeouts, workflow recovery.
 - Go CLI + HTTP API. (Minimal web UI *after* CLI/API stable.)
@@ -52,7 +57,7 @@ Problem statement · run lifecycle · **consistency model** · CLI UX · connect
 
 ## 2. Core invariants (non-negotiable engineering rules from the plan)
 
-1. **At-least-once is the realistic baseline.** A worker can write a batch to Snowflake and crash before recording success; on retry the same batch may be delivered again. The system *must tolerate repeated attempts*. Never promise generic exactly-once.
+1. **At-least-once is the realistic baseline.** A worker can write a batch to the destination and crash before recording success; on retry the same batch may be delivered again. The system *must tolerate repeated attempts*. Never promise generic exactly-once.
 2. **Deterministic batch identity.** Batch ID derived from immutable run configuration + source partition + key range. Stable across retries.
 3. **Bounded, repeatable ranges.** Fixed-size pages; limited in-flight batches; explicit memory limits; **keyset pagination over a stable indexed key**; never naive `OFFSET`. Ordering key = immutable primary key or consistent snapshot strategy.
 4. **Deterministic transforms** where possible.
@@ -82,7 +87,7 @@ Problem statement · run lifecycle · **consistency model** · CLI UX · connect
 | Data catalog | Dagster (optional) | Asset lineage, materialization, asset-level scheduling |
 | Metadata | PostgreSQL | Jobs, connection metadata, runs, batches, audit events, config versions |
 | Checkpoint store | PostgreSQL first; DynamoDB later | Batch progress, leases / partition state where justified |
-| External data | PostgreSQL source / Snowflake dest (+ DynamoDB later) | Connector-managed source & destination |
+| External data | PostgreSQL source / PostgreSQL dest (+ DynamoDB later) | Connector-managed source & destination |
 | Runtime | Kubernetes | Runs API, workers, supporting services |
 | Delivery | Argo CD + Kargo | GitOps reconciliation + promotion of tested releases |
 
@@ -99,7 +104,7 @@ Temporal Cluster
    ▼
 Reflow Go Workers
    ├──► PostgreSQL source connector
-   ├──► Snowflake destination connector   (staging + COPY INTO + merge/dedupe)
+   ├──► PostgreSQL destination connector  (temp staging + COPY + ON CONFLICT/batch log)
    └──► PostgreSQL checkpoint / run updates
    (optional) Reflow ↔ Dagster adapter: run launch + materialization/lifecycle events
 
@@ -122,7 +127,7 @@ Release:  Git repo ──► Kargo promotion ──► env Git revision ──�
 | **Go** | All app + execution code | `context.Context`; narrow `Source` / `Destination` / `CheckpointStore` / `JobRepository` interfaces; structured logging; bounded memory; `append` style writes; idiomatic CLI. Recommended pinned version in `go.mod` *(my addition: Go 1.26.8 is installed; pick an LTS-style pinned toolchain + `golangci-lint`, `go vet`, `-race`, `goreleaser` or plain `go build` for images)* |
 | **Temporal** | Durable execution + recovery | `BackfillWorkflow(runID)`: load immutable config → validate source/dest → determine partitions/key ranges → per bounded batch: `ReadTransformWrite` activity → persist durable batch outcome → update progress → respect pause/resume/cancel signals → reconcile → mark completed. Deterministic workflows; all side effects in activities; activity timeouts; heartbeats on long activities; bounded retries; signals for pause/resume/cancel with defined in-flight semantics; stable workflow IDs; duplicate-start policy; `RetryPolicy` + permanent-vs-retryable `ApplicationError` classification; versioning/patching. **Critical:** Temporal retries when it can't determine completion → retries must be idempotent or reconciled. Temporal's persistence ≠ Reflow's app metadata. |
 | **PostgreSQL** | System-of-record + initial checkpoint store | Reflow metadata DB. Transactions can atomically record batch completion + checkpoint advance *when destination & checkpoint share the transactional system*; cross-system writes need idempotency + reconciliation. Keyset pagination source connector; stable ordering keys; read consistency (snapshot / high-water) per connector contract. Credentials never in tables; `secret_ref` + non-sensitive `config_json`. UUIDs; FKs; indexes. |
-| **Snowflake** | Analytical destination | **Bulk load, not row-by-row.** Stage files + `COPY INTO`, staging table, deterministic batch ID / dedup keys, `merge` / `upsert` or replace-partition; verify with load/query IDs + row counts; staged → validated → publish where atomic swap/merge possible; declared semantics `append` / `merge-upsert` / `replace-partition`; track load/query IDs + counts; respect warehouse cost + concurrency; configurable throughput; `secret_ref`. |
+| **PostgreSQL** | Operational destination | **Bulk load, not row-by-row.** `CREATE TEMP TABLE ... (LIKE target)`, `COPY` into staging, `INSERT ... ON CONFLICT` upsert or `INSERT` append; target change + `_reflow_batch_log` marker in one transaction; deterministic batch ID; `Reconcile`; declared semantics `append` / `merge-upsert` / `replace-partition`; `secret_ref`. |
 | **DynamoDB** *(later)* | Optional distributed checkpoint / lease backend; source/dest connector | Add when horizontally scalable checkpoint/leases or AWS-native workloads justify it. Key = job/run/partition; conditional writes (compare-and-swap + version); `lease_owner` + `lease_expires_at`; clock-skew + takeover; monotonic progress; `batch_id` idempotency keys; enough info to reconcile uncertain outcomes; workload identity / IRSA; don't adopt merely to showcase. |
 | **Dagster** *(later)* | Optional data-asset orchestration | NOT a second run engine. Dagster asset/job or resource launches Reflow run via API; passes partition ranges / asset metadata; receives lifecycle events or HTTP callbacks; receives materialization updates; Reflow validates + snapshots run config; status source-of-truth = Reflow. MVP-style adapter = small HTTP integration or Dagster resource/op, **not** embedding Dagster in the Go process. |
 | **Kubernetes** | Production runtime + worker isolation | See §3. Helm chart for API + workers; separate Deployments + service accounts; optional dev-only deps; autoscaling guidance; rolling upgrades with workflow compatibility + worker versioning; secret rotation. |
@@ -239,7 +244,7 @@ GET    /v1/runs/{id}/events         Read run event history.
 ```
 reflow init
 reflow connection add postgres   --name source-db
-reflow connection add snowflake  --name warehouse
+reflow connection add postgres --name dest-db --secret-ref env://DESTINATION_DB_DSN --mode dsn
 reflow job create   customer-backfill
 reflow job validate customer-backfill
 reflow job plan     customer-backfill
@@ -280,7 +285,7 @@ Doc's original verbs: `job create/plan/run`, `run status/pause`. Source §3 uses
 ## 10. Deployment & release architecture
 
 ### Local development
-- **Docker Compose:** Reflow API, worker, PostgreSQL, Temporal local dev server; sample data; **fast quickstart, no cloud account needed for basic demo.** Snowflake creds via env vars or git-ignored local secret file. DynamoDB Local when that connector lands. Git-init + `.gitignore`.
+- **Docker Compose:** Reflow API, worker, PostgreSQL, Temporal local dev server; sample data; **fast quickstart, no cloud account needed.** Destination DSN via env var or git-ignored local secret file. DynamoDB Local when that connector lands. Git-init + `.gitignore`.
 - Verified on this machine: Go 1.26.8, Docker 29.8.2 running, git. Missing: `kubectl`, `helm`, `kind` (only needed for milestone 6).
 
 ### Kubernetes (production target)
@@ -300,7 +305,7 @@ Doc's original verbs: `job create/plan/run`, `run status/pause`. Source §3 uses
 - **ADR-002:** Dagster is an optional data-asset integration, not the batch execution authority.
 - **ADR-003:** PostgreSQL is the initial system of record and checkpoint backend.
 - **ADR-004:** Batch delivery is at-least-once; connector-specific idempotency + reconciliation provide safe retries.
-- **ADR-005:** First supported path is PostgreSQL source → Snowflake destination.
+- **ADR-005:** First supported path is PostgreSQL source → PostgreSQL destination.
 - **ADR-006:** Kubernetes is production target; Docker Compose is local quickstart.
 - **ADR-007:** Argo CD reconciles desired cluster state; Kargo promotes releases between environments.
 
@@ -312,7 +317,7 @@ Doc's original verbs: `job create/plan/run`, `run status/pause`. Source §3 uses
 |---|---|
 | Unit | Batch planning, cursor logic, config validation, retry classification, checkpoint monotonicity |
 | Connector contract | Consistent reads, idempotent writes, reconciliation, error mapping; shared contract test suite |
-| Integration | PostgreSQL → Snowflake end-to-end, realistic schemas + batch sizes |
+| Integration | PostgreSQL → PostgreSQL end-to-end, realistic schemas + batch sizes |
 | Temporal | Signals, retries, timeouts, determinism, version compatibility; kill/restart recovery |
 | Fault injection | Kill workers, drop connections, delay responses, throttle destination, restart pods, **write-committed-but-response-lost** |
 | Concurrency | Duplicate starts, lease contention, parallel partitions, stale checkpoint updates |
@@ -336,7 +341,7 @@ The source recommends **stop at each exit criterion; don't showcase everything a
 ### Phase B — correctness + execution (the core)
 | # | Milestone | Deliverables | Exit criterion |
 |---|---|---|---|
-| **2** | **First connector path** | PostgreSQL reader (keyset pagination; stable key; snapshot/high-water policy; validate permissions/schema); Snowflake writer (staging + `COPY INTO` + merge/dedupe; `Prepare`; `WriteBatch`; `Reconcile`; `append`/`merge`/`replace-partition`); bounded batches; sample dataset. *No Temporal yet — run activities in-process.* | Move a controlled sample dataset end to end. |
+| **2** | **First connector path** | PostgreSQL reader (keyset pagination; stable key; snapshot/high-water policy; validate permissions/schema); PostgreSQL writer (temp staging + `COPY` + `ON CONFLICT`/append + atomic batch log; `Prepare`; `WriteBatch`; `Reconcile`; `append`/`merge`/`replace-partition`); bounded batches; sample dataset. *No Temporal yet — run activities in-process.* | Move a controlled sample dataset end to end. |
 | **3** | **Correctness layer** | Deterministic `batch_id`; idempotent destination strategy; checkpoint `Load`/`Advance` (monotonic + versioned); `needs-reconciliation`; `Reconcile`; retry classification; dry-run `validate` + `plan`; verification (counts/keys); checkpoint only after confirmed write. | Safe retry after ambiguous write outcome. *(subset of release gate)* |
 | **4** | **Temporal** | `BackfillWorkflow`; activities `ReadTransformWrite`, checkpoint, verify, reconcile; partition planning; retry policies; timeouts; heartbeats; pause/resume/cancel signals; run-events + audit; workflow registration; worker process; stable workflow IDs; duplicate-start policy; versioning notes. | Kill + restart worker; run recovers correctly. |
 | **5** | **Operations** | Full API endpoints; CLI `validate/plan/run/pause/resume/cancel/status/batches/events`; progress (throughput, checkpoint position, recent errors, retries); batch history; audit events; metrics + traces + structured logs; `needs-reconciliation` UX; dry-run; `--output json`. | Engineer can diagnose a failed run via CLI/API. |
@@ -354,7 +359,7 @@ The source recommends **stop at each exit criterion; don't showcase everything a
 | **8b** | **DynamoDB** | Connector *or* checkpoint backend behind interface; conditional writes; leases; monotonicity. (Connector vs checkpoint choice per real use case.) | Demonstrate one DynamoDB flow. |
 
 ### Suggested first demo (Milestones 2–5 capstone)
-Create a PostgreSQL table of customer records → backfill into Snowflake staging + merge → **kill a worker mid-run** → restart → show run resume **without duplicate logical rows** → show batch timeline + reconciliation + truthful final status + run events.
+Create a PostgreSQL table of customer records → backfill into a second PostgreSQL table with upsert → **kill a worker mid-run** → restart → show run resume **without duplicate logical rows** → show batch timeline + reconciliation + truthful final status + run events.
 
 ---
 
@@ -375,7 +380,7 @@ reflow/
     checkpoint/      # checkpoint interface + PostgreSQL impl (DynamoDB later)
     connectors/
       postgres/      # source reader
-      snowflake/     # destination writer
+      postgres/      # source reader + destination writer
       dynamodb/      # later
     storage/postgres/# repositories + migrations
     temporal/        # workflow + activity registration
@@ -396,7 +401,7 @@ reflow/
     operations/      # runbooks
     development/
   examples/
-    postgres-to-snowflake/
+    postgres-to-postgres/
   tests/             # e2e + fault injection + contract shared tests
   Makefile
 ```
@@ -418,11 +423,11 @@ reflow/
 
 | Risk / decision | Recommended approach |
 |---|---|
-| Too many technologies in v1 | Go + PostgreSQL + Temporal + PostgreSQL→Snowflake. Rest in later milestones. |
+| Too many technologies in v1 | Go + PostgreSQL + Temporal + PostgreSQL→PostgreSQL. Rest in later milestones. |
 | Temporal + Dagster overlap | Temporal owns run execution; Dagster owns data assets + asset scheduling. |
 | False exactly-once claims | Safe retries only for tested idempotency/reconciliation connector modes. |
 | DynamoDB added without need | PostgreSQL checkpoints; DynamoDB behind interface when justified. |
-| Snowflake row-by-row writes | Staged/bulk `COPY INTO` + deterministic merge / dedup. |
+| PostgreSQL row-by-row writes | Temporary staging + `COPY` + `ON CONFLICT` inside one transaction. |
 | Unstable source pagination | Keyset + stable key + explicit snapshot / high-water-mark. |
 | GitOps complexity | Ship examples after local Docker + Helm work. |
 | Product scope creep | One reliable source→destination backfill path first. |
@@ -436,7 +441,7 @@ reflow/
 - **CLI verb set** *(source conflict: §3 `job pause`/`job resume`, §9 `run pause`/`run status`, §9-naming `job plan/run` + `run status/pause`. Choose + freeze.)*
 - **Retention** for `batches`, `run_events`, `audit_events`, checkpoints.
 - **Auth model** (single-user token first; project-level authz; SSO/RBAC later); secret manager choice.
-- **Snowflake details:** account roles, warehouse sizing, staging stage/location, `COPY` file format, `MERGE` keys, `QUERY_TAG`, cost guardrails.
+- **PostgreSQL destination details:** target schema/table, merge keys + unique constraint, `_reflow_batch_log`, transaction isolation, role permissions.
 - **PostgreSQL source details:** read-only replica vs primary; transaction isolation; key type + index; `statement_timeout`; permissions (`SELECT`, `REPLICATION`?); logical replication only if CDC chosen.
 - **Temporal versioning** strategy + namespace + task queues + worker versioning; search attributes for run queries *(my additions)*.
 - **Module path + license + project name** *(working name "Reflow"; confirm)*.
@@ -449,7 +454,7 @@ reflow/
 Build Reflow as a **focused, reliable data backfill and recovery tool.** Don't start by showcasing every technology. **Start with a real failure scenario; build the smallest system that handles it correctly.**
 
 **First vertical slice:**
-`Go CLI/API → PostgreSQL source → Temporal workflow → Go worker → Snowflake staging/merge → PostgreSQL run metadata + checkpoint → crash-and-retry test`
+`Go CLI/API → PostgreSQL source → Temporal workflow → Go worker → PostgreSQL transactional destination → PostgreSQL run metadata + checkpoint → crash-and-retry test`
 
 **After the slice:** Kubernetes packaging → Argo CD + Kargo release automation → Dagster when an asset-aware team's benefit can be shown → DynamoDB when a partitioned checkpoint / coordination need is real.
 
@@ -469,12 +474,12 @@ Build Reflow as a **focused, reliable data backfill and recovery tool.** Don't s
 ### What I need from you to proceed past planning
 - Confirmation to start (scaffold repo + Milestone 0 contract), or adjustments to scope/order.
 - **Module path + repo name**; license choice; Go version pin.
-- **Snowflake**: account/org, warehouse, database/schema, role, staging approach; whether creds will be provided (or use a mock/local stand-in first); chosen write semantics for first job (recommend `merge-upsert` on a business key, or `append` + dedup staging for replay safety — my recommendation pending your keys).
+- **PostgreSQL destination**: target schema/table, merge keys + unique constraint, role permissions; chosen write semantics for first job (recommend `merge-upsert` on a business key, or `append` + batch-log replay protection).
 - **PostgreSQL source**: version, read-only vs primary, sample schema + stable key + approximate row count; any mutable/updating columns; row volume per run.
 - **Temporal**: use `temporal server start-dev` locally, or existing cluster; namespace.
 - Secret manager preference (env vars for local; Vault / AWS Secrets Manager / GCP SM / k8s Secrets→external for prod).
 - Sample "customer records" dataset or permission to generate one.
-- Whether to keep first phase **offline** (Snowflake connector against a fake/local Snowflake substitute, e.g. contract-tested stubs) until real credentials are available. *(My addition; source says don't require cloud account for basic demo, but first real slice uses Snowflake.)*
+- Whether to keep first phase **offline**. *(Resolved: the first slice runs fully locally against PostgreSQL; no cloud account required.)*
 
 ### What I have verified on this machine
 - `go version go1.26.8`, `docker` client + server (29.8.2) responding, `git`, `make`. `kubectl`, `helm`, `kind`, `temporal` CLI not installed. Workspace `/home/halxdocs/Desktop/reflow` is empty. *(Source PDF read in full via `pdftotext`; model cannot ingest PDFs directly.)*
@@ -495,7 +500,7 @@ Build Reflow as a **focused, reliable data backfill and recovery tool.** Don't s
 | 5.4 Dagster | §4; boundary §2.13 |
 | 5.5 PostgreSQL | §4, §5, §6 |
 | 5.6 DynamoDB | §4 (later) |
-| 5.7 Snowflake | §4; writes §2; Snowflake row §15 |
+| 5.7 PostgreSQL destination | §4; writes §2; destination row §15 |
 | 5.8 Argo CD | §4, §10 |
 | 5.9 Kargo | §4, §10; boundary §2.14 |
 | 6 Data correctness | §2, §6; release gate §6; failures §6 |
