@@ -207,7 +207,7 @@ components:
         id: { type: string }
         project_id: { type: string }
         name: { type: string }
-        kind: { type: string, enum: [postgres, snowflake, dynamodb, memory] }
+        kind: { type: string, enum: [postgres, dynamodb, memory] }
         secret_ref: { type: string, description: "Secret reference URI; never a plaintext secret." }
         config_json: { type: object, additionalProperties: true, description: Non-secret settings. }
         created_at: { type: string, format: date-time }
@@ -217,7 +217,7 @@ components:
       properties:
         project_id: { type: string }
         name: { type: string }
-        kind: { type: string, enum: [postgres, snowflake, dynamodb, memory] }
+        kind: { type: string, enum: [postgres, dynamodb, memory] }
         secret_ref: { type: string }
         config_json: { type: object, additionalProperties: true }
 
