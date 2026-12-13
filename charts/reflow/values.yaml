@@ -54,7 +54,7 @@ config:
 # External secrets injected as env vars referenced by connection secret_ref
 # (env://VAR). Use existingSecret / external secrets operator; never inline.
 secrets:
-  existingSecret: ""        # name of Secret containing SOURCE_DB_DSN, SNOWFLAKE_PASSWORD, REFLOW_DATABASE_URL, ...
+  existingSecret: ""        # name of Secret containing SOURCE_DB_DSN, DESTINATION_DB_DSN, REFLOW_DATABASE_URL, ...
   create: false             # for dev only; DON'T commit real values
   data: {}                  # only when create=true; use external secrets in prod
 
