@@ -133,8 +133,9 @@ Full detail: [docs/architecture/batch-protocol.md](docs/architecture/batch-proto
   monotonic + versioned checkpoint advancement.
 - Deterministic batch IDs; safe retried attempts; no duplicate logical records
   for tested `merge_upsert` / `append` + replay modes.
-- `append` and `merge_upsert` semantics on PostgreSQL; `replace_partition`
-  recognized in config, returns unsupported at runtime in v1.
+- `append`, `merge_upsert`, and `replace_partition` semantics on PostgreSQL.
+  `replace_partition` deletes the staged batch's partition values and inserts
+  the batch in the same transaction; the memory test connector rejects it.
 - Pause / resume / cancel; immutable run configuration snapshots; audit +
   event history; scrubbed secrets + logs; run/partition/batch correlation.
 - Backpressure + bounded concurrency; retryable vs permanent errors; exponential
@@ -151,8 +152,8 @@ Full detail: [docs/architecture/batch-protocol.md](docs/architecture/batch-proto
 - No arbitrary schema evolution; source/destination schemas must be compatible.
 - No raw unrestricted SQL proxy; identifiers are validated + quoted; only
   configured sources/destinations + bounded keyset reads.
-- `replace_partition`, DynamoDB, Dagster, multi-tenant RBAC/SSO, hosted
-  control plane, web UI: planned, not in v1.
+- DynamoDB, Dagster, multi-tenant RBAC/SSO, hosted control plane, web UI:
+  planned, not in v1.
 - Nothing in Reflow reads or sends data except the configured source /
   destination / secret refs a job requires.
 
@@ -161,7 +162,7 @@ Full detail: [docs/architecture/batch-protocol.md](docs/architecture/batch-proto
 | Connector | Role | Status |
 |---|---|---|
 | PostgreSQL | source | keyset reader; integer + text keys; schema/permission checks; tested against PostgreSQL 16 |
-| PostgreSQL | destination | transactional staging + `INSERT ... ON CONFLICT` upsert or append; atomic batch-log marker; replay detection + `Reconcile`; verified live including kill/restart; `replace_partition` unsupported |
+| PostgreSQL | destination | transactional staging + `INSERT ... ON CONFLICT` upsert, append, or `replace_partition`; atomic batch-log marker; replay detection + `Reconcile`; verified live including kill/restart |
 | memory | test/demo | in-memory source + idempotent destination + fault injection |
 | DynamoDB | source/dest + checkpoint | planned (milestone 8), behind interfaces |
 | Dagster | asset integration | planned (milestone 8); Reflow owns execution status, Dagster reflects it |
