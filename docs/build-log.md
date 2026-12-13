@@ -236,8 +236,14 @@ list; connector + contributing; runbooks; testing; ADRs; architecture; API
 
 ## Commit history
 
-The repository history was normalized into small, per-file commits during
-development so each commit is reviewable. **No commit is empty**: every commit
-in the current history changes at least one real file. The earlier labeled
-`(no changes)` padding commits were removed with `git filter-branch`; see
-[history.md](history.md).
+The repository history was normalized into small, per-file commits so each
+commit is reviewable. **No commit is empty**: every commit in the current
+history changes at least one real file, and the final tree is unchanged by
+the regrouping. The earlier labeled `(no changes)` padding commits were
+removed with `git filter-branch`; see [history.md](history.md).
+
+The scripted equivalent of the live runs above,
+`scripts/e2e-postgres.sh` (`make e2e-postgres`), was executed in this
+environment on 2026-12-13 and passed both the happy path and the
+worker-kill/restart recovery check. The same script runs as a CI job gating
+tagged releases.
