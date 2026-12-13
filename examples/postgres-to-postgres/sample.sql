@@ -23,3 +23,13 @@ CREATE TABLE IF NOT EXISTS customers_dest (
     email      TEXT        NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL
 );
+
+-- Append-mode destination: no primary key. Replay safety comes from
+-- _reflow_batch_log, not from destination-side deduplication. This file is
+-- also applied manually by scripts/e2e-postgres.sh against a scratch DB.
+CREATE TABLE IF NOT EXISTS customers_append (
+    id         BIGINT,
+    name       TEXT        NOT NULL,
+    email      TEXT        NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL
+);
