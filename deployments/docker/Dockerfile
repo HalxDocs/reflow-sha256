@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # --- runtime --------------------------------------------------------------------
 FROM alpine:3.20 AS runtime
 
-# Non-root; read-only-friendly. CA certs for TLS to Snowflake/Postgres/etc.
+# Non-root; read-only-friendly. CA certs for TLS to PostgreSQL / secret managers.
 RUN apk add --no-cache ca-certificates tzdata && \
     addgroup -S reflow && adduser -S reflow -G reflow
 
