@@ -85,6 +85,9 @@ func (d *Destination) mergedSpec(spec connectors.WriteSpec) connectors.WriteSpec
 	if len(spec.Columns) > 0 {
 		out.Columns = spec.Columns
 	}
+	if spec.PartitionColumn != "" {
+		out.PartitionColumn = spec.PartitionColumn
+	}
 	if out.Schema == "" {
 		out.Schema = "public"
 	}
@@ -102,9 +105,7 @@ func validateWriteSpec(spec connectors.WriteSpec) error {
 		return err
 	}
 	switch spec.WriteSemantics {
-	case jobs.WriteSemanticsAppend, jobs.WriteSemanticsMergeUpsert:
-	case jobs.WriteSemanticsReplacePartition:
-		return fmt.Errorf("%w: replace_partition is not implemented in v1", connectors.ErrUnsupported)
+	case jobs.WriteSemanticsAppend, jobs.WriteSemanticsMergeUpsert, jobs.WriteSemanticsReplacePartition:
 	default:
 		return fmt.Errorf("unsupported write_semantics %q", spec.WriteSemantics)
 	}
@@ -116,6 +117,11 @@ func validateWriteSpec(spec connectors.WriteSpec) error {
 			if err := jobs.ValidateIdentifier(fmt.Sprintf("merge_keys[%d]", i), k, true); err != nil {
 				return err
 			}
+		}
+	}
+	if spec.WriteSemantics == jobs.WriteSemanticsReplacePartition {
+		if err := jobs.ValidateIdentifier("partition_column", spec.PartitionColumn, true); err != nil {
+			return fmt.Errorf("replace_partition requires a valid partition_column: %w", err)
 		}
 	}
 	for i, c := range spec.Columns {
@@ -153,6 +159,9 @@ func (d *Destination) Validate(ctx context.Context, spec connectors.WriteSpec) e
 	}
 	for _, c := range merged.Columns {
 		wanted[c] = true
+	}
+	if merged.PartitionColumn != "" {
+		wanted[merged.PartitionColumn] = true
 	}
 	for col := range wanted {
 		var exists bool
@@ -308,6 +317,16 @@ func (d *Destination) WriteBatch(ctx context.Context, batch connectors.Batch, id
 		return connectors.WriteResult{}, wrapPgError(fmt.Errorf("postgres destination: copy into staging: %w", err))
 	}
 
+	if merged.WriteSemantics == jobs.WriteSemanticsReplacePartition {
+		if !containsColumn(columns, merged.PartitionColumn) {
+			return connectors.WriteResult{}, fmt.Errorf(
+				"postgres destination: partition_column %q must be included in the written columns", merged.PartitionColumn)
+		}
+		if _, err := tx.Exec(ctx, buildDeletePartitionSQL(target, staging, merged.PartitionColumn)); err != nil {
+			return connectors.WriteResult{}, wrapPgError(fmt.Errorf("postgres destination: replace partition: %w", err))
+		}
+	}
+
 	applySQL, err := buildApplySQL(target, staging, columns, merged)
 	if err != nil {
 		return connectors.WriteResult{}, err
@@ -347,9 +366,28 @@ func (d *Destination) WriteBatch(ctx context.Context, batch connectors.Batch, id
 	}, nil
 }
 
+func containsColumn(columns []string, want string) bool {
+	for _, c := range columns {
+		if c == want {
+			return true
+		}
+	}
+	return false
+}
+
+// buildDeletePartitionSQL removes every target row whose partition value also
+// appears in the staged batch. It is intentionally driven by the staging table
+// so the operator cannot accidentally delete an unrelated partition.
+func buildDeletePartitionSQL(target, staging, partitionColumn string) string {
+	return fmt.Sprintf(
+		"DELETE FROM %s WHERE %s IN (SELECT DISTINCT %s FROM %s)",
+		target, QuoteIdent(partitionColumn), QuoteIdent(partitionColumn), QuoteIdent(staging))
+}
+
 func buildApplySQL(target, staging string, columns []string, spec connectors.WriteSpec) (string, error) {
 	colList := quoteColumns(columns)
-	if spec.WriteSemantics == jobs.WriteSemanticsAppend {
+	if spec.WriteSemantics == jobs.WriteSemanticsAppend ||
+		spec.WriteSemantics == jobs.WriteSemanticsReplacePartition {
 		return fmt.Sprintf("INSERT INTO %s (%s) SELECT %s FROM %s",
 			target, colList, colList, QuoteIdent(staging)), nil
 	}
