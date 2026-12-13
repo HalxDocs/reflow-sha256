@@ -47,7 +47,7 @@ Correlate everything by `job_id`, `run_id`, `workflow_id`, `partition_id`,
    compare source key range + counts + business-key duplicates; open incident;
    don't advance checkpoint; don't drop/recreate target. For `merge_upsert`,
    check duplicate keys in staging; check transaction rollback; check
-   `REFLOW_BATCH_LOG`; check Snowflake query history `QUERY_TAG`.
+   `_reflow_batch_log`; inspect the destination transaction and counts.
 6. Final reconciliation discrepancy: compare `REFLOW_BATCH_LOG` vs Postgres
    `batches` vs checkpoint `last_committed_key` vs destination counts; run
    reconciliation; re-emit events; don't mark `completed` until truthful.
