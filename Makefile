@@ -4,7 +4,7 @@ MODULE  := github.com/HalxDocs/reflow
 VERSION ?= dev
 
 .PHONY: all build test test-race test-postgres test-temporal test-integration vet lint fmt \
-        check clean migrate run-api run-worker run-cli dev docs tidy
+        check clean migrate run-api run-worker run-cli dev docs tidy e2e-postgres
 
 all: build
 
@@ -79,3 +79,8 @@ clean:
 
 docs:
 	@echo "docs/ in Markdown; api/openapi.yaml for API"
+
+# Live PostgreSQL -> PostgreSQL smoke + worker kill/restart recovery.
+# Expects PostgreSQL (PGPORT, default 5432) and Temporal (localhost:7233).
+e2e-postgres:
+	bash scripts/e2e-postgres.sh
