@@ -1,253 +1,222 @@
+<div align="center">
+
 # Reflow
 
-**Reliable data backfills, migrations and recovery for modern infrastructure.**
+**Reliable data backfills, migrations, and recovery — safe to run again.**
 
-Reflow is an open-source, self-hostable data-operations platform. Its promise:
-*every long-running data operation is observable, recoverable, and safe to run
-again.* It runs large backfills, migrations and repairs as managed runs with
-bounded batches, durable checkpoints, safe retries, reconciliation, rate
-limits, backpressure, and a complete audit trail.
+Bounded batches · durable checkpoints · idempotent writes · truthful status
+
+[![CI](https://github.com/HalxDocs/reflow/actions/workflows/ci.yml/badge.svg)](https://github.com/HalxDocs/reflow/actions/workflows/ci.yml)
+[![Go 1.26](https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white)](https://go.dev)
+[![License: MIT](https://img.shields.io/github/license/HalxDocs/reflow)](LICENSE)
+[![Last commit](https://img.shields.io/github/last-commit/HalxDocs/reflow)](https://github.com/HalxDocs/reflow/commits)
+
+![A 250-row PostgreSQL backfill completing through the Reflow CLI](docs/assets/screenshot-backfill.png)
+
+*A real run: 250 source rows → 5 committed batches → `status=completed`, checkpoint at 250, destination verified with `psql`.*
+
+</div>
 
 > **Status: early development. Not production-ready.** The core correctness
-> layer (deterministic batch IDs, keyset pagination, checkpointed recovery,
-> idempotent replay, reconciliation, pause/resume/cancel, audit + events) is
-> implemented and tested. The PostgreSQL source **and destination** are
-> verified against a live PostgreSQL 16 instance, including a worker kill +
-> restart during a 50-batch run with no duplicate rows. See
-> [docs/build-log.md](docs/build-log.md) for exactly what is verified and
-> what is not.
+> layer — deterministic batch IDs, keyset pagination, checkpointed recovery,
+> idempotent replay, fail-closed reconciliation — is implemented and verified
+> against live PostgreSQL 16 + Temporal (see [verification](#verified-behavior)
+> below). Cluster/GitOps deployment is scaffolded but not yet cluster-verified.
+> [docs/build-log.md](docs/build-log.md) states exactly what is and is not proven.
 
----
+## The problem
 
-## What painful problem does Reflow solve?
+A script that processes ten million records may fail after six million. Then
+someone must figure out which records reached the destination, whether
+retrying duplicates them, whether the source changed underneath, and how to
+resume safely.
 
-A script that processes ten million records may fail after processing six
-million. The team then has to determine which records reached the destination,
-whether retrying causes duplicates, whether the source changed during the run,
-and how to resume safely.
+Reflow turns that script into a managed operation: a defined **job**, durable
+**runs**, deterministic **batches**, checkpoints that advance only after the
+destination confirms a write, and a final status you can trust — `completed`
+means the destination proved it, otherwise the run says
+`needs-reconciliation` instead of lying.
 
-Reflow turns this into a managed operation:
+## Quickstart (local, no cloud account)
 
-```
-script + hope  →  reflow job run customer-backfill
-```
-
-with a defined run, deterministic batches, durable workflow state, idempotent
-writes (where the connector supports them), checkpointed resume, reconciliation
-of uncertain outcomes, and an audit trail of what completed, what failed, and
-what remains. Retries are *safe*, not magically exactly-once.
-
-## Who should use it — and who should not?
-
-**Good fit**
-- Backend engineers moving or repairing production data without one-off
-  unresumable scripts.
-- Data engineers running controlled backfills, coordinated with data assets
-  (Dagster integration planned).
-- Platform engineers operating repeatable jobs on Kubernetes with GitOps.
-- Small teams needing operational safety without a bespoke internal platform.
-
-**Not a fit (yet)**
-- Teams needing a general-purpose ETL/ELT engine or Dagster replacement.
-- Arbitrary schema-migration automation for every schema change.
-- Anyone promised automatic exactly-once across arbitrary external systems.
-- Simple one-off copies that don't need recoverability.
-
-## What does the first end-to-end example do?
-
-[examples/postgres-to-postgres](examples/postgres-to-postgres): backfill a
-PostgreSQL `customers` table into a second PostgreSQL table with
-`merge_upsert`, in bounded batches; kill a worker; restart; show the run resume
-without duplicate logical rows; show the batch timeline + reconciliation +
-truthful final status.
-
-## How do I start locally?
-
-Requirements: Go 1.26+, Docker, `git`. **No cloud account or paid service is
-needed** — source and destination are both local PostgreSQL 16.
+Requirements: Go 1.26+, Docker, `git`. Source and destination are both local
+PostgreSQL — no paid service is involved.
 
 ```bash
 git clone https://github.com/HalxDocs/reflow
 cd reflow
 cp .env.example .env
 
-docker compose up -d postgres temporal
-make build
+docker compose up -d postgres temporal   # PostgreSQL 16 + Temporal dev server
+make build-only
 
-# create + inspect a job
-./bin/reflow init
-./bin/reflow connection add postgres --name source-db --secret-ref env://SOURCE_DB_DSN --mode dsn
-./bin/reflow connection add postgres --name dest-db   --secret-ref env://DESTINATION_DB_DSN --mode dsn
+export SOURCE_DB_DSN='postgres://postgres:postgres@localhost:5432/reflow?sslmode=disable'
+export DESTINATION_DB_DSN="$SOURCE_DB_DSN"
+
+./bin/reflow connection add postgres --name source-db --secret-ref env://SOURCE_DB_DSN
+./bin/reflow connection add postgres --name dest-db   --secret-ref env://DESTINATION_DB_DSN
 
 ./bin/reflow job create customer-backfill \
     --source-connection source-db --destination-connection dest-db \
     --source-table customers --destination-table customers_dest \
     --key-column id --key-type integer \
-    --merge-keys id --write-semantics merge_upsert --batch-size 1000
+    --merge-keys id --write-semantics merge_upsert --batch-size 50 \
+    --columns id,name,email,updated_at
 
 ./bin/reflow job validate customer-backfill
-./bin/reflow job plan    customer-backfill
-./bin/reflow job run     customer-backfill --yes
-./bin/reflow job status  customer-backfill
-./bin/reflow job batches customer-backfill
-./bin/reflow job events  customer-backfill
+./bin/reflow job run      customer-backfill --yes
+./bin/reflow job status   customer-backfill
+./bin/reflow job batches  customer-backfill
 ```
 
-Run API + worker + CLI. `docker compose up` runs everything. Local quickstart
-requires no secrets in Git; `.env` is git-ignored.
+`docker compose up` runs the full stack (API + worker + PostgreSQL + Temporal
++ sample data). A scripted version of the whole flow, including the
+kill/restart recovery check, is one command: `make e2e-postgres`.
 
-## How does Reflow recover after a crash?
+## How it works
 
-1. **Batches are bounded, ordered, repeatable, and deterministically named.**
-   `batch_id = sha256(run_id | partition_id | start_key | start_valid |
-   end_key)`. Retries reuse the same ID.
-2. **Source ordering uses keyset pagination** on a stable unique key; no naive
-   `OFFSET`. Checkpoint = `last_committed_key`, monotonic + versioned.
-3. **At-least-once execution.** A batch may be delivered again after ambiguous
-   failure. Retries are safe only because supported destination writes are
-   **idempotent or reconcilable**: `append` + batch marker, `merge_upsert` on
-   stable business keys, and an atomic destination write + batch-log marker in
-   one PostgreSQL transaction.
-4. **Checkpoint advances only after confirmed destination outcome.** Order:
-   read → transform → staged write → verify → advance checkpoint → mark
-   committed. Uncertain outcomes go to `needs-reconciliation`, not silent
-   retry or silent success.
-5. **Reconciliation.** Batch log + destination counts + per-batch + final
-   reconciliation. A run is `completed` **only** when the destination
-   positively confirms every batch this run believes it committed. If Reflow
-   cannot list the batches, cannot query the destination, gets an unknown /
-   non-committed outcome, or sees a row-count disagreement, the run is
-   `needs-reconciliation` — never a truthful-sounding `completed`.
-6. **Temporal recovery.** Runs are Temporal workflows; killing API/workers
-   mid-run doesn't lose state; workers restart, in-flight activities retry
-   safely, pause/resume/cancel retain checkpoints. Duplicate starts rejected.
-7. **Operator visibility.** `status`, `batches`, `events`, `audit`, metrics,
-   traces; stalled-run + repeated-failure + checkpoint-not-advancing alerts.
+```mermaid
+flowchart LR
+    CLI["reflow CLI"] --> API["API (control plane)"]
+    API --> PG[("PostgreSQL<br/>runs · batches · checkpoints<br/>audit + events")]
+    API --> TW[("Temporal<br/>durable workflows")]
+    TW --> WK["Worker<br/>activities"]
+    WK --> SRC[("Source<br/>PostgreSQL · keyset reads")]
+    WK --> DST[("Destination<br/>PostgreSQL · transactional writes")]
+    WK --> BL[("_reflow_batch_log<br/>atomic commit marker")]
+    DST --- BL
+```
 
-Full detail: [docs/architecture/batch-protocol.md](docs/architecture/batch-protocol.md).
+For each run, Reflow processes bounded, ordered batches:
 
-## What guarantees are made — and not made?
+1. **Read** up to `batch_size` records strictly after the checkpoint via
+   keyset pagination (never `OFFSET`).
+2. **Write** the batch to the destination in one transaction: temp staging →
+   `COPY` → upsert/append/replace → `_reflow_batch_log` marker. The target
+   change and the marker commit atomically, or not at all.
+3. **Verify** the outcome. If the commit reply is lost, the batch is marked
+   `ErrUncertain` and reconciled by batch ID — never blindly retried.
+4. **Advance the checkpoint** (monotonic + versioned compare-and-swap) only
+   after a confirmed destination outcome.
+5. **Reconcile at the end.** `completed` requires the destination to confirm
+   every batch this run believes it committed, with matching counts.
 
-**Made (for supported connector modes with tested semantics)**
+Retries reuse the same deterministic `batch_id =
+sha256(run_id | partition_id | range)`, so a replayed batch is detected
+(`Duplicate: true`) instead of duplicating logical records.
+
+### Write semantics
+
+| Mode | Behavior | Requires |
+|---|---|---|
+| `merge_upsert` | `INSERT … ON CONFLICT (merge_keys) DO UPDATE` | unique constraint / PK on merge keys |
+| `append` | plain insert; replay safety from the batch log | — |
+| `replace_partition` | delete staged partition values, then insert, atomically | `--partition-column` among written columns |
+
+## Verified behavior
+
+Everything below was executed against live PostgreSQL 16 + a real Temporal
+server in this environment — including the full race-detector test suite:
+
+![go test ./... -count=1 -race — all packages passing](docs/assets/screenshot-tests.png)
+
+And the recovery guarantee — a 50-batch run whose worker is killed mid-run,
+then restarted, resumes from its checkpoint and finishes with no duplicate
+rows:
+
+![Worker killed mid-run, restarted, run completes at exactly 250 rows](docs/assets/screenshot-recovery.png)
+
+Reproducible checks:
+
+```bash
+make test-race        # full suite under the race detector
+make test-postgres    # + live PostgreSQL integration tests (TEST_POSTGRES_DSN)
+make e2e-postgres     # scripted end-to-end incl. worker kill/restart
+```
+
+Release-gate fault injection (`TestCriticalUncertaintyNoDuplicateLogicalData`)
+simulates a destination write that succeeds while the worker loses the
+response, then proves the retry creates no duplicate logical data and the
+final status stays truthful.
+
+## Guarantees — and non-guarantees
+
+**Made** (for the tested PostgreSQL connector modes):
+
 - Bounded, ordered, resumable batching; durable per-partition checkpoints;
-  monotonic + versioned checkpoint advancement.
-- Deterministic batch IDs; safe retried attempts; no duplicate logical records
-  for tested `merge_upsert` / `append` + replay modes.
-- `append`, `merge_upsert`, and `replace_partition` semantics on PostgreSQL.
-  `replace_partition` deletes the staged batch's partition values and inserts
-  the batch in the same transaction; the memory test connector rejects it.
-- Pause / resume / cancel; immutable run configuration snapshots; audit +
-  event history; scrubbed secrets + logs; run/partition/batch correlation.
-- Backpressure + bounded concurrency; retryable vs permanent errors; exponential
-  backoff + jitter; max attempts; `needs-reconciliation`.
-- PostgreSQL source reads and transactional PostgreSQL destination writes,
-  including replay detection and `Reconcile`.
+  monotonic + versioned advancement.
+- Deterministic batch IDs; replay-safe retries; no duplicate logical records
+  for `merge_upsert` / `append` / `replace_partition` on PostgreSQL.
+- Checkpoint advances only after confirmed destination outcome.
+- `completed` only with destination proof; otherwise
+  `needs-reconciliation` with `error_code=reconciliation_unverified`.
+- Pause / resume / cancel; immutable run config snapshots; audit + event
+  history; scrubbed secrets in logs, errors, and the API; no plaintext
+  credentials anywhere in job/connection config.
 
-**Not made**
-- **No automatic exactly-once across arbitrary external systems.** At-least-once
-  is the baseline; exactly-once can't be promised generically. Only
-  connector-specific tested idempotency + reconciliation make retries safe.
-- No guarantee against source records changing during a run; choose a
-  **consistency model**: `immutable_range`, `snapshot`, `high_water_mark`.
-- No arbitrary schema evolution; source/destination schemas must be compatible.
-- No raw unrestricted SQL proxy; identifiers are validated + quoted; only
-  configured sources/destinations + bounded keyset reads.
-- DynamoDB, Dagster, multi-tenant RBAC/SSO, hosted control plane, web UI:
-  planned, not in v1.
-- Nothing in Reflow reads or sends data except the configured source /
-  destination / secret refs a job requires.
+**Not made:**
 
-## Supported connectors (v1)
+- **No generic exactly-once.** At-least-once delivery is the baseline; safety
+  comes from connector-level idempotency + reconciliation.
+- No protection against source rows changing mid-run — pick a
+  `consistency_model`: `immutable_range`, `snapshot`, or `high_water_mark`.
+- No arbitrary schema evolution and no raw SQL proxy: identifiers are
+  validated and quoted, values are parameterized.
+- `replace_partition` is implemented for PostgreSQL only (the memory test
+  connector rejects it explicitly).
+
+## Connectors
 
 | Connector | Role | Status |
 |---|---|---|
-| PostgreSQL | source | keyset reader; integer + text keys; schema/permission checks; tested against PostgreSQL 16 |
-| PostgreSQL | destination | transactional staging + `INSERT ... ON CONFLICT` upsert, append, or `replace_partition`; atomic batch-log marker; replay detection + `Reconcile`; verified live including kill/restart |
-| memory | test/demo | in-memory source + idempotent destination + fault injection |
-| DynamoDB | source/dest + checkpoint | planned (milestone 8), behind interfaces |
-| Dagster | asset integration | planned (milestone 8); Reflow owns execution status, Dagster reflects it |
+| PostgreSQL | source | keyset reader; integer + text keys; schema/permission checks; live-tested |
+| PostgreSQL | destination | transactional staging + `COPY` + upsert/append/replace-partition; atomic batch log; replay detection + `Reconcile`; live-tested incl. kill/restart |
+| memory | test/demo | in-memory source + destination + fault injection |
+| DynamoDB, Dagster | — | planned, behind interfaces; not implemented |
 
-**Connector contract + contributing a connector:**
-[docs/connectors](docs/connectors). **CLI + API reference:**
-`reflow --help`, `api/openapi.yaml`.
-
-## Architecture
-
-Modular Go monolith; clear package boundaries; narrow interfaces injected at
-startup; separate `reflow`, `reflow-api`, `reflow-worker` binaries; separate
-container images; PostgreSQL system-of-record + checkpoints; Temporal durable
-execution; Kubernetes runtime; Docker Compose local; Helm + Argo CD + Kargo
-for releases (scaffolds; not cluster-verified in this environment).
-
-See [docs/architecture](docs/architecture), [docs/adr](docs/adr).
-
-## Deployment
-
-- **Local:** Docker Compose + `make dev`.
-- **Kubernetes:** Helm chart `charts/reflow` (scaffold; verify per cluster);
-  separate API/worker Deployments + service accounts; probes; PDBs; secrets
-  via external secret manager; rolling upgrades with Temporal workflow
-  versioning; Temporal + production DBs external by default.
-- **Releases:** immutable image digests; CI test/build/scan/publish;
-  **Argo CD** reconciles; **Kargo** promotes dev → staging → production with
-  smoke + recovery tests + human gate. Kargo promotes *software releases*,
-  never customer backfills. **Application release promotion ≠ data-operation
-  promotion.**
-
-## Testing
-
-```bash
-make test              # unit + contract
-make test-race
-make test-postgres     # live PostgreSQL (TEST_POSTGRES_DSN)
-make test-temporal     # Temporal test-suite (in-process; local server for e2e)
-```
-
-**Release gate:** `TestCriticalUncertaintyNoDuplicateLogicalData` simulates a
-destination write that succeeds while the worker loses the response; proves
-retry creates no duplicate logical data; proves truthful final status. The
-PostgreSQL destination also has live replay + reconciliation tests, and a
-50-batch worker kill/restart run completed at exactly 250 rows. Full
-fault-injection + recovery scenarios in
-[docs/development/testing.md](docs/development/testing.md).
+Connector authors: see [writing a connector](docs/connectors/writing-a-connector.md)
+and the reusable contract suites in `internal/connectors/contracttest`.
 
 ## Documentation
 
-Full documentation index: [docs/README.md](docs/README.md). Highlights:
+| Document | Contents |
+|---|---|
+| [Documentation index](docs/README.md) | Map of everything below |
+| [Architecture](docs/architecture/overview.md) | System shape, [batch protocol](docs/architecture/batch-protocol.md), [data model](docs/architecture/data-model.md), [checkpoint protocol](docs/architecture/checkpoint-protocol.md), [error model](docs/architecture/error-model.md) |
+| [Connectors](docs/connectors/connector-contracts.md) | Contracts + [PostgreSQL destination](docs/connectors/postgres-destination.md) |
+| [Configuration](docs/operations/configuration.md) | Environment variables and `secret_ref` |
+| [Runbooks](docs/operations/runbooks.md) · [Troubleshooting](docs/operations/troubleshooting.md) | Operating and diagnosing runs |
+| [Local development](docs/development/local-development.md) · [Testing](docs/development/testing.md) · [Coding standards](docs/development/coding-standards.md) | For contributors |
+| [Threat model](docs/security/threat-model.md) · [Release checklist](docs/release-checklist.md) | Security and shipping |
+| [Build log](docs/build-log.md) · [History](docs/history.md) · [Changelog](CHANGELOG.md) | What was built, what was verified, how the history is organized |
+| [ADRs](docs/adr) | Architecture Decision Records |
+| [API](api/openapi.yaml) | OpenAPI specification |
 
-- [Architecture](docs/architecture) — batch protocol, data model, checkpoint
-  protocol, error model.
-- [Connectors](docs/connectors) — contracts, PostgreSQL destination, how to
-  write a connector.
-- [Operations](docs/operations) — configuration, runbooks, troubleshooting.
-- [Local development](docs/development/local-development.md) and
-  [testing](docs/development/testing.md).
-- [Threat model](docs/security/threat-model.md),
-  [release checklist](docs/release-checklist.md),
-  [changelog](CHANGELOG.md), [build log](docs/build-log.md).
+## Deployment
 
-## Contributing
+- **Local:** Docker Compose + `make dev` (see Quickstart).
+- **Kubernetes:** Helm chart in `charts/reflow` (scaffold — renders and lints,
+  not yet cluster-applied); separate API/worker Deployments, probes, PDBs,
+  external secrets, Temporal + databases external by default.
+- **Releases:** immutable image digests via CI; Argo CD reconciles, Kargo
+  promotes dev → staging → production. Promoting a *software release* is
+  never the same operation as promoting a *data backfill*.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Architecture Decision Records in
-[docs/adr](docs/adr). Security policy in [SECURITY.md](SECURITY.md).
-Roadmap in [docs/build-log.md](docs/build-log.md).
+## Project status
 
-## Security baseline
+The correctness core is verified end-to-end locally. Still open: cluster
+verification of Helm/Argo CD/Kargo, GitHub-runner CI execution record, image
+signing/SBOM, OpenTelemetry exporters, DynamoDB/Dagster connectors, web UI,
+multi-tenant RBAC/SSO. Details and honest evidence boundaries are in the
+[build log](docs/build-log.md) and [release checklist](docs/release-checklist.md).
 
-- No plaintext credentials in job config, logs, CLI history, Git. `secret_ref`
-  (`env://VAR`, `file:///path`, Vault / cloud secret manager refs); external
-  secrets; least-privilege roles; short-lived cloud credentials; TLS;
-  encryption at rest; project-level authorization; server-side checks; redacted
-  SQL params + connector errors + payloads; audit; query constraints. Report
-  vulnerabilities per [SECURITY.md](SECURITY.md).
+## Contributing · Security · License
 
-## License
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md)
+(report vulnerabilities there — never paste credentials into issues).
+Licensed under the [MIT License](LICENSE).
 
-[MIT](LICENSE). (Chosen as a permissive OSS default; maintainer may relicense.)
+---
 
-## Source plan
-
-Built from the *Reflow Project Architecture and Integration Plan* v1.0
-(Dec 2026); my structured build plan is in [BUILD_PLAN.md](BUILD_PLAN.md).
-Note: this environment's model cannot ingest PDFs; the source document was
-extracted and read.
+Built from the *Reflow Project Architecture and Integration Plan* v1.0; the
+structured plan followed is [BUILD_PLAN.md](BUILD_PLAN.md).
