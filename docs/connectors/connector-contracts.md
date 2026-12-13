@@ -4,6 +4,12 @@ Connectors are isolated behind narrow interfaces; vendor SDKs don't leak into
 business logic. Connector authors implement + prove the contract with shared
 **contract tests**. First connectors: PostgreSQL source + destination.
 
+The reusable destination suite lives in
+`internal/connectors/contracttest`: it checks that an unknown batch is not
+reported committed, a write is visible through `Reconcile`, replay of the same
+idempotency key is reported as `Duplicate` without changing the row count, and
+an empty batch is a verified no-op. Both `memory` and PostgreSQL run it.
+
 ## `Source`
 
 ```go
